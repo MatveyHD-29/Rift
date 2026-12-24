@@ -510,6 +510,7 @@ class AppRepository(private val context: Context) {
             .put("schemaVersion", 2)
             .put("exportedAt", Instant.now().toString())
             .put("activeProfileId", s.activeProfileId)
+            .put("fallbackProfileId", s.fallbackProfileId)
             .put("profiles", pArr)
             .put("subscriptions", sArr)
             .put("routing", routingToJson(s.routing))
@@ -603,6 +604,7 @@ class AppRepository(private val context: Context) {
                     ?: fallback
 
             val activeId = root.optString("activeProfileId").ifBlank { root.optString("activeProfile") }
+            val fallbackId = root.optString("fallbackProfileId").ifBlank { root.optString("fallbackProfile") }
             val importedApps = mutableSetOf<String>()
             val appsArr = androidObj?.optJSONArray("selectedApps") ?: root.optJSONArray("selectedApps")
             if (appsArr != null) {
@@ -615,10 +617,12 @@ class AppRepository(private val context: Context) {
                 val nextProfiles = if (profiles.isNotEmpty()) profiles else s.profiles
                 val nextSubs = if (subs.isNotEmpty()) subs else s.subscriptions
                 val nextActive = if (nextProfiles.any { it.id == activeId }) activeId else nextProfiles.firstOrNull()?.id ?: ""
+                val nextFallback = if (fallbackId.isNotBlank() && fallbackId != nextActive && nextProfiles.any { it.id == fallbackId }) fallbackId else ""
                 s.copy(
                     profiles = nextProfiles,
                     subscriptions = nextSubs,
                     activeProfileId = nextActive,
+                    fallbackProfileId = nextFallback,
                     mode = pickStr("mode", s.mode).let { if (it == "proxy") "proxy" else "rules" },
                     theme = pickStr("theme", s.theme),
                     appIcon = pickStr("appIcon", s.appIcon),
@@ -782,6 +786,7 @@ class AppRepository(private val context: Context) {
                 profiles = profiles,
                 subscriptions = subs,
                 activeProfileId = root.optString("activeProfileId"),
+                fallbackProfileId = root.optString("fallbackProfileId"),
                 mode = root.optString("mode", "rules").let { if (it == "proxy") "proxy" else "rules" },
                 theme = root.optString("theme", "dark"),
                 appIcon = root.optString("appIcon", "dark"),
@@ -799,6 +804,7 @@ class AppRepository(private val context: Context) {
     private fun save(s: AppState) {
         val root = JSONObject()
             .put("activeProfileId", s.activeProfileId)
+            .put("fallbackProfileId", s.fallbackProfileId)
             .put("mode", s.mode)
             .put("theme", s.theme)
             .put("appIcon", s.appIcon)

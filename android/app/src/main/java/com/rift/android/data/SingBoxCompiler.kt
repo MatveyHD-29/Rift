@@ -9,13 +9,16 @@ object SingBoxCompiler {
     fun defaultGroups(): List<RuleGroup> = listOf(
         RuleGroup(
             id = "ru-direct",
-            name = "Локальные и РФ",
+            name = "RU",
             policy = "DIRECT",
             enabled = true,
             icon = "globe",
             rules = listOf(
                 RuleEntry("GEOSITE", "category-ru", "DIRECT"),
-                RuleEntry("GEOIP", "RU", "DIRECT")
+                RuleEntry("GEOIP", "RU", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "su", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "xn--p1ai", "DIRECT")
             )
         )
     )
@@ -288,14 +291,36 @@ object SingBoxCompiler {
             if (firstType == "http" || firstType == "https") activeIsHttp = true
         }
 
+        val fallbackTag = if (state.fallbackProfileId.isNotBlank() &&
+            "node-${state.fallbackProfileId}" != activeNodeTag &&
+            "node-${state.fallbackProfileId}" in proxyTags
+        ) "node-${state.fallbackProfileId}" else ""
+
+        if (fallbackTag.isNotEmpty() && activeNodeTag.isNotEmpty()) {
+            outbounds.put(
+                JSONObject()
+                    .put("type", "urltest")
+                    .put("tag", "proxy-auto")
+                    .put("outbounds", JSONArray().put(activeNodeTag).put(fallbackTag))
+                    .put("url", "https://www.gstatic.com/generate_204")
+                    .put("interval", "1m")
+                    .put("tolerance", 2000)
+            )
+        }
+
         val selectorOutbounds = JSONArray()
-        if (proxyTags.isEmpty()) selectorOutbounds.put("direct")
-        else proxyTags.forEach { selectorOutbounds.put(it) }
+        if (proxyTags.isEmpty()) {
+            selectorOutbounds.put("direct")
+        } else {
+            if (fallbackTag.isNotEmpty()) selectorOutbounds.put("proxy-auto")
+            proxyTags.forEach { selectorOutbounds.put(it) }
+        }
         val selector = JSONObject()
             .put("type", "selector")
             .put("tag", "proxy")
             .put("outbounds", selectorOutbounds)
-        if (activeNodeTag.isNotEmpty()) selector.put("default", activeNodeTag)
+        if (fallbackTag.isNotEmpty()) selector.put("default", "proxy-auto")
+        else if (activeNodeTag.isNotEmpty()) selector.put("default", activeNodeTag)
         outbounds.put(selector)
 
         val useRemoteDns = activeNodeTag.isNotEmpty()

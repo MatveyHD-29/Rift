@@ -5,6 +5,7 @@ type state struct {
 	Subscriptions          []subscription `json:"subscriptions"`
 	Routing                routingState   `json:"routing"`
 	ActiveProfile          string         `json:"activeProfile"`
+	FallbackProfile        string         `json:"fallbackProfile,omitempty"`
 	Mode                   string         `json:"mode"`
 	Capture                string         `json:"capture"`
 	DebugLog               bool           `json:"debugLog,omitempty"`

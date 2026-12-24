@@ -28,13 +28,16 @@ func defaultRoutingState() routingState {
 		Groups: []ruleGroup{
 			{
 				ID:      "ru-direct",
-				Name:    "Локальные и РФ",
+				Name:    "RU",
 				Icon:    "globe",
 				Policy:  "DIRECT",
 				Enabled: true,
 				Rules: []ruleEntry{
 					{Kind: "GEOSITE", Value: "category-ru"},
 					{Kind: "GEOIP", Value: "RU"},
+					{Kind: "DOMAIN-SUFFIX", Value: "ru"},
+					{Kind: "DOMAIN-SUFFIX", Value: "su"},
+					{Kind: "DOMAIN-SUFFIX", Value: "xn--p1ai"},
 				},
 			},
 		},

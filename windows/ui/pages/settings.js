@@ -121,8 +121,23 @@ function settings() {
   );
   appCard.classList.add("settings-card");
 
+  const fallbackOptions = {"": "Выключен"};
+  for (const p of (s.profiles || [])) {
+    if (p.id !== s.activeProfile) fallbackOptions[p.id] = p.name;
+  }
+  const fallbackSelect = select(
+    fallbackOptions,
+    fallbackOptions[s.fallbackProfile] ? s.fallbackProfile : "",
+    value => run(
+      {action: "fallback-profile", id: value},
+      value ? "Запасной сервер выбран" : "Запасной сервер отключён",
+      true
+    )
+  );
+
   const netCard = panel("Сеть и производительность",
     setting("Режим подключения", capture),
+    setting("Запасной сервер (автопереключение при сбое)", fallbackSelect),
     setting("Защищённый DNS (DoH / DoT)", secureDns),
     setting("Стратегия DNS", dnsStrategy),
     setting("Стек TUN", tunStack),

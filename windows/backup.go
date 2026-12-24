@@ -28,10 +28,11 @@ type backupWindowsV2 struct {
 }
 
 type backupV2 struct {
-	SchemaVersion   int              `json:"schemaVersion"`
-	ExportedAt      string           `json:"exportedAt"`
-	ActiveProfileID string           `json:"activeProfileId,omitempty"`
-	Profiles        []profile        `json:"profiles"`
+	SchemaVersion     int              `json:"schemaVersion"`
+	ExportedAt        string           `json:"exportedAt"`
+	ActiveProfileID   string           `json:"activeProfileId,omitempty"`
+	FallbackProfileID string           `json:"fallbackProfileId,omitempty"`
+	Profiles          []profile        `json:"profiles"`
 	Subscriptions   []subscription   `json:"subscriptions"`
 	Routing         routingState     `json:"routing"`
 	Settings        backupSettingsV2 `json:"settings"`
@@ -49,10 +50,11 @@ func (app *application) exportBackupJSON() ([]byte, error) {
 	app.mu.Unlock()
 	ensureRouting(&s.Routing)
 	doc := backupV2{
-		SchemaVersion:   backupSchemaVersion,
-		ExportedAt:      time.Now().UTC().Format(time.RFC3339),
-		ActiveProfileID: s.ActiveProfile,
-		Profiles:        s.Profiles,
+		SchemaVersion:     backupSchemaVersion,
+		ExportedAt:        time.Now().UTC().Format(time.RFC3339),
+		ActiveProfileID:   s.ActiveProfile,
+		FallbackProfileID: s.FallbackProfile,
+		Profiles:          s.Profiles,
 		Subscriptions:   s.Subscriptions,
 		Routing:         s.Routing,
 		Settings: backupSettingsV2{
@@ -197,9 +199,12 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 		}
 	}
 
-	var activeProfileID string
+	var activeProfileID, fallbackProfileID string
 	if ap, ok := payload["activeProfileId"]; ok {
 		_ = json.Unmarshal(ap, &activeProfileID)
+	}
+	if fp, ok := payload["fallbackProfileId"]; ok {
+		_ = json.Unmarshal(fp, &fallbackProfileID)
 	}
 
 	app.mu.Lock()
@@ -221,6 +226,11 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 	}
 	if app.state.ActiveProfile == "" && len(app.state.Profiles) > 0 {
 		app.state.ActiveProfile = app.state.Profiles[0].ID
+	}
+	if fallbackProfileID != "" && fallbackProfileID != app.state.ActiveProfile {
+		app.state.FallbackProfile = fallbackProfileID
+	} else if _, ok := payload["fallbackProfile"]; ok && winState.FallbackProfile != app.state.ActiveProfile {
+		app.state.FallbackProfile = winState.FallbackProfile
 	}
 
 	mode := settingsV2.Mode

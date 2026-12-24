@@ -66,10 +66,28 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		}
 	}
 
+	fallbackTag := ""
+	if s.FallbackProfile != "" && "node-"+s.FallbackProfile != selected && slices.Contains(proxyMembers, "node-"+s.FallbackProfile) {
+		fallbackTag = "node-" + s.FallbackProfile
+		outbounds = append(outbounds, object{
+			"type":      "urltest",
+			"tag":       "proxy-auto",
+			"outbounds": []string{selected, fallbackTag},
+			"url":       "https://www.gstatic.com/generate_204",
+			"interval":  "1m",
+			"tolerance": 2000,
+		})
+	}
+
 	proxyOutbound := object{"type": "selector", "tag": "proxy", "outbounds": []string{"direct"}}
 	if len(proxyMembers) > 0 {
-		proxyOutbound["outbounds"] = proxyMembers
-		proxyOutbound["default"] = selected
+		if fallbackTag != "" {
+			proxyOutbound["outbounds"] = append([]string{"proxy-auto"}, proxyMembers...)
+			proxyOutbound["default"] = "proxy-auto"
+		} else {
+			proxyOutbound["outbounds"] = proxyMembers
+			proxyOutbound["default"] = selected
+		}
 	}
 	outbounds = append(outbounds, proxyOutbound)
 

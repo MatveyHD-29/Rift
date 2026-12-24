@@ -1,7 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -145,5 +149,54 @@ func TestSecurityPublicAddrFilter(t *testing.T) {
 	}
 	if !isPublicGlobalAddr(netip.MustParseAddr("1.1.1.1")) {
 		t.Fatal("1.1.1.1 must be public")
+	}
+}
+
+func TestFallbackServerCompileAndSingBoxCheck(t *testing.T) {
+	p1, err := parseProfile("vless://18849be5-60be-468f-ad9c-9f60b0d70555@198.51.100.10:443?encryption=none&security=tls&sni=primary.example.com#Primary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := parseProfile("vless://18849be5-60be-468f-ad9c-9f60b0d70555@198.51.100.20:443?encryption=none&security=tls&sni=backup.example.com#Backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := state{
+		Profiles:        []profile{p1, p2},
+		ActiveProfile:   p1.ID,
+		FallbackProfile: p2.ID,
+		Mode:            "rules",
+		Capture:         "system",
+		Routing:         defaultRoutingState(),
+	}
+	c := compile(s, 10808, 9090, "sec")
+	if len(c.RouteIssues) != 0 {
+		t.Fatalf("unexpected issues: %v", c.RouteIssues)
+	}
+	var foundAuto, foundProxy bool
+	for _, ob := range c.Config["outbounds"].([]object) {
+		if ob["tag"] == "proxy-auto" && ob["type"] == "urltest" {
+			foundAuto = true
+		}
+		if ob["tag"] == "proxy" && ob["default"] == "proxy-auto" {
+			foundProxy = true
+		}
+	}
+	if !foundAuto || !foundProxy {
+		t.Fatalf("expected proxy-auto urltest and proxy default=proxy-auto")
+	}
+	singBox, _ := filepath.Abs("sing-box.exe")
+	if _, err := os.Stat(singBox); err == nil {
+		data, err := json.MarshalIndent(c.Config, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfgPath := filepath.Join(t.TempDir(), "fallback.json")
+		if err := os.WriteFile(cfgPath, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(singBox, "check", "-c", cfgPath).CombinedOutput(); err != nil {
+			t.Fatalf("sing-box check failed: %v\n%s", err, string(out))
+		}
 	}
 }

@@ -666,11 +666,28 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 			return nil, fmt.Errorf("сервер не найден")
 		}
 		app.state.ActiveProfile = input.ID
+		if app.state.FallbackProfile == input.ID {
+			app.state.FallbackProfile = ""
+		}
 		if app.core != nil && app.core.running() {
 			if body, err := json.Marshal(object{"name": "node-" + input.ID}); err == nil {
 				_ = app.core.request(r.Context(), http.MethodPut, "/proxies/proxy", bytes.NewReader(body), nil)
 			}
 		}
+	case "fallback-profile":
+		if input.ID != "" {
+			if slices.IndexFunc(app.state.Profiles, func(p profile) bool { return p.ID == input.ID }) < 0 {
+				return nil, fmt.Errorf("запасной сервер не найден")
+			}
+			if input.ID == app.state.ActiveProfile {
+				return nil, fmt.Errorf("запасной сервер должен отличаться от основного")
+			}
+		}
+		app.state.FallbackProfile = input.ID
+		if err := app.save(); err != nil {
+			return nil, err
+		}
+		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
 	case "remove-profile":
 		if slices.ContainsFunc(app.state.Profiles, func(p profile) bool {
 			return p.Outbound["detour"] == "node-"+input.ID
@@ -678,6 +695,9 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 			return nil, fmt.Errorf("сервер используется в цепочке прокси")
 		}
 		app.state.Profiles = slices.DeleteFunc(app.state.Profiles, func(p profile) bool { return p.ID == input.ID })
+		if app.state.FallbackProfile == input.ID {
+			app.state.FallbackProfile = ""
+		}
 		app.selectProfile()
 	case "rename-profile":
 		index := slices.IndexFunc(app.state.Profiles, func(p profile) bool { return p.ID == input.ID })

@@ -330,6 +330,33 @@ internal fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 HorizontalDivider(color = p.lineSubtle)
+                Text("Запасной сервер (при сбое основного)", fontSize = 13.5.sp, color = p.ink)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val candidates = listOf("" to "Выключен") + state.profiles
+                        .filter { it.id != state.activeProfileId }
+                        .map { it.id to it.name }
+                    candidates.forEach { (id, label) ->
+                        val sel = state.fallbackProfileId == id
+                        Surface(
+                            onClick = {
+                                repository.update { it.copy(fallbackProfileId = id) }
+                                onNotify(if (id.isEmpty()) "Запасной сервер отключён" else "Запасной сервер: $label")
+                            },
+                            shape = RoundedCornerShape(RiftRadius.Pill),
+                            color = if (sel) p.navActiveBg else p.panel,
+                            border = BorderStroke(1.dp, if (sel) p.navActiveBorder else p.line)
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 12.sp,
+                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (sel) p.navActiveInk else p.ink,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = p.lineSubtle)
                 Text("Защищённый DNS (DoH / DoT)", fontSize = 13.5.sp, color = p.ink)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
