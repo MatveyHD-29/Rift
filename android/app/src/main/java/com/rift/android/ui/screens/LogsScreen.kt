@@ -97,10 +97,9 @@ internal fun LogsScreen(
     var search by remember { mutableStateOf("") }
     var showAddToGroup by remember { mutableStateOf(false) }
 
-    val parsedConf = remember(state.confText) { ConfManager.parse(state.confText) }
-    val domainGroupMap = remember(parsedConf) {
+    val domainGroupMap = remember(state.routing) {
         val map = linkedMapOf<String, String>()
-        for (g in parsedConf.groups) {
+        for (g in state.routing.groups) {
             for (r in g.rules) {
                 val v = r.value.trim().lowercase().trimStart('.')
                 if (v.isNotEmpty() && (r.kind == "DOMAIN" || r.kind == "DOMAIN-SUFFIX" || r.kind == "DOMAIN-KEYWORD")) {
@@ -418,7 +417,7 @@ internal fun LogsScreen(
     }
 
     if (showAddToGroup) {
-        val existingGroups = parsedConf.groups
+        val existingGroups = state.routing.groups
         var targetName by remember { mutableStateOf(existingGroups.firstOrNull()?.name ?: "Банки") }
         var targetPolicy by remember { mutableStateOf(existingGroups.firstOrNull()?.policy ?: "DIRECT") }
         val policies = listOf("DIRECT", "PROXY", "REJECT") + state.profiles.map { it.name }
@@ -431,8 +430,8 @@ internal fun LogsScreen(
                     val clean = targetName.trim()
                     if (clean.isEmpty()) return@PillBtn
                     val entries = selected.map { RuleEntry("DOMAIN-SUFFIX", it, targetPolicy) }
-                    val icon = ConfManager.autoIconForName(clean)
-                    repository.update { it.copy(confText = ConfManager.addRulesToGroup(it.confText, clean, targetPolicy, icon, entries)) }
+                    val icon = SingBoxCompiler.autoIconForName(clean)
+                    repository.update { it.copy(routing = SingBoxCompiler.addRulesToGroup(it.routing, clean, targetPolicy, icon, entries)) }
                     selected = emptySet()
                     showAddToGroup = false
                     onNotify("Домены добавлены в «$clean»")

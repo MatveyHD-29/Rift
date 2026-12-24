@@ -62,12 +62,7 @@ func main() {
 	core := flag.String("core", "", "sing-box executable")
 	uiDir := flag.String("ui", "", "serve UI files from a local directory instead of embedded assets")
 	visible := flag.Bool("open", true, "open the local desktop interface")
-	importDir := flag.String("import-dir", "", "directory with configurations and modules to import")
-	activeConfig := flag.String("active-conf", "", "select the existing configuration with this file name")
-	shadowrocket := flag.String("shadowrocket-export", "", "import a local Shadowrocket server export")
-	cachedLink := flag.String("cached-profile", "", "local URL file for a cached subscription server")
 	addressFile := flag.String("address-file", "", "write local application URL to this file")
-	checkOnly := flag.Bool("import-only", false, "save imported files and exit")
 	recoverProxy := flag.Bool("recover-proxy", false, "restore Windows system proxy after an unexpected shutdown and exit")
 	minimized := flag.Bool("minimized", false, "start minimized to the system tray")
 	autoConnect := flag.Bool("auto-connect", false, "connect automatically after startup")
@@ -113,7 +108,7 @@ func main() {
 		}
 	}
 	if err != nil {
-		if *visible && !*checkOnly {
+		if *visible {
 			if reopened := reopenRunningInstance(*data); reopened {
 				return
 			}
@@ -146,35 +141,6 @@ func main() {
 				app.mu.Unlock()
 			}
 		}()
-	}
-	if *importDir != "" {
-		if err := app.importDirectory(*importDir); err != nil {
-			log.Fatal(err)
-		}
-	}
-	if *shadowrocket != "" {
-		if err := app.importShadowrocket(*shadowrocket, *cachedLink); err != nil {
-			log.Fatal(err)
-		}
-	}
-	if *activeConfig != "" {
-		found := false
-		for _, doc := range app.state.Documents {
-			if doc.Name == *activeConfig {
-				app.state.ActiveDoc = doc.Name
-				found = true
-				break
-			}
-		}
-		if !found {
-			log.Fatal("configuration not found: ", *activeConfig)
-		}
-		if err := app.save(); err != nil {
-			log.Fatal(err)
-		}
-	}
-	if *checkOnly {
-		return
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -318,7 +284,7 @@ func randomID() string {
 }
 
 func (app *application) load() error {
-	app.state = state{Mode: "rules", Capture: "system"}
+	app.state = state{Mode: "rules", Capture: "system", Routing: defaultRoutingState()}
 	data, err := os.ReadFile(filepath.Join(app.dir, "state.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -332,6 +298,7 @@ func (app *application) load() error {
 	if app.state.Mode != "rules" && app.state.Mode != "proxy" {
 		app.state.Mode = "rules"
 	}
+	ensureRouting(&app.state.Routing)
 	return nil
 }
 
@@ -359,60 +326,6 @@ func (app *application) save() error {
 		time.Sleep(15 * time.Millisecond)
 	}
 	return renameErr
-}
-
-func (app *application) importDirectory(dir string) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		extension := strings.ToLower(filepath.Ext(entry.Name()))
-		if entry.IsDir() || !contains([]string{".conf", ".module", ".sgmodule", ".js"}, extension) {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() || info.Size() > maxInput {
-			return fmt.Errorf("не удалось импортировать %s", entry.Name())
-		}
-		text, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
-			return err
-		}
-		if err := app.putDocument(document{Name: entry.Name(), Text: string(text)}); err != nil {
-			return err
-		}
-	}
-	return app.save()
-}
-
-func (app *application) putDocument(doc document) error {
-	ext := strings.ToLower(filepath.Ext(doc.Name))
-	if doc.Name == "" || filepath.Base(doc.Name) != doc.Name || strings.ContainsAny(doc.Name, "/\\\r\n") ||
-		!contains([]string{".conf", ".module", ".sgmodule", ".js"}, ext) {
-		return fmt.Errorf("допустимые форматы: .conf, .module, .sgmodule, .js")
-	}
-	docs := &app.state.Documents
-	if ext != ".conf" {
-		docs = &app.state.Modules
-	}
-	if ext == ".js" {
-		doc.Enabled = false
-	}
-	for index, existing := range *docs {
-		if existing.Name == doc.Name {
-			(*docs)[index] = doc
-			return nil
-		}
-	}
-	*docs = append(*docs, doc)
-	if ext == ".conf" && app.state.ActiveDoc == "" {
-		app.state.ActiveDoc = doc.Name
-	}
-	return nil
 }
 
 func (app *application) handler() http.Handler {

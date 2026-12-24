@@ -234,19 +234,16 @@ function home() {
 
   // 3. Compact Mode Bar (zero scroll, clean selectors only)
   const mode = select(modeLabels, s.mode, value => run({action: "mode", value}));
-  const configs = Object.fromEntries((s.documents || []).map(doc => [doc.name, doc.name]));
-  const file = select(configs, s.activeDoc, value => run({action: "active-document", name: value}, "Файл правил выбран"));
   const capture = select(captureLabels, s.capture, value => run({action: "listen", value}));
-  for (const field of [mode, file, capture]) field.disabled = running || !field.options.length;
+  for (const field of [mode, capture]) field.disabled = running || !field.options.length;
   const modeBar = children(element("section", undefined, "home-mode-bar"),
     mode,
-    ...(s.mode === "rules" && Object.keys(configs).length ? [file] : []),
     capture);
 
-  const issues = broken ? panel("Файл требует настройки",
-    element("p", "Подключение приостановлено: часть правил или групп нельзя применить.", "muted"),
+  const issues = broken ? panel("Маршрутизация требует настройки",
+    element("p", "Подключение приостановлено: часть правил нельзя применить.", "muted"),
     element("div", model.issues.slice(0, 2).join("\n"), "issues"),
-    button("Открыть конфигурации", showConfiguration)) : null;
+    button("Открыть маршрутизацию", () => goTo("routing"))) : null;
 
   return [globePanel, telemetry, ...(issues ? [issues] : []), modeBar];
 }

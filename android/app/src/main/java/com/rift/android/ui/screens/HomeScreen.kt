@@ -134,13 +134,12 @@ internal fun HomeScreen(
         grouped.values.sortedByDescending { it.selected }
     }
 
-    val secondaryNodes = remember(runtime.connected, state.mode, state.confText, state.profiles, geoMap, active?.id) {
+    val secondaryNodes = remember(runtime.connected, state.mode, state.routing, state.profiles, geoMap, active?.id) {
         if (!runtime.connected || state.mode != "rules") emptyList()
         else {
             val seen = mutableSetOf(active?.id ?: "")
-            val parsed = ConfManager.parse(state.confText)
             buildList {
-                for (grp in parsed.groups) {
+                for (grp in state.routing.groups) {
                     if (!grp.enabled) continue
                     val pol = grp.policy.trim()
                     if (pol.isEmpty() || pol.uppercase() in setOf("DIRECT", "PROXY", "REJECT", "REJECT-DROP")) continue

@@ -6,49 +6,43 @@ import (
 )
 
 func tuneOutbound(outbound object) {
-	kind, _ := outbound["type"].(string)
+	kind := fmt.Sprint(outbound["type"])
 	if !contains([]string{"http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls", "naive"}, kind) {
 		return
 	}
-	// Strip TCP Fast Open (often dropped by ISP/NAT/Windows) and multiplex (HoL-blocking on streams & incompatible with Vision)
-	delete(outbound, "tcp_fast_open")
-	delete(outbound, "multiplex")
-	if _, exists := outbound["connect_timeout"]; !exists {
-		outbound["connect_timeout"] = "15s"
-	}
-	if _, exists := outbound["tcp_keep_alive"]; !exists {
+	if _, set := outbound["tcp_keep_alive"]; !set {
 		outbound["tcp_keep_alive"] = "30s"
 	}
-	if _, exists := outbound["tcp_keep_alive_interval"]; !exists {
+	if _, set := outbound["tcp_keep_alive_interval"]; !set {
 		outbound["tcp_keep_alive_interval"] = "15s"
+	}
+	if _, set := outbound["connect_timeout"]; !set {
+		outbound["connect_timeout"] = "10s"
 	}
 }
 
 func wireguardEndpoint(tag string, src object) object {
 	peer := object{
-		"address":     src["server"],
-		"port":        src["server_port"],
-		"public_key":  src["peer_public_key"],
+		"address":    src["server"],
+		"port":       src["server_port"],
+		"public_key": src["peer_public_key"],
 		"allowed_ips": []string{"0.0.0.0/0", "::/0"},
 	}
-	if psk, ok := src["pre_shared_key"]; ok && psk != "" {
+	if psk, ok := src["pre_shared_key"].(string); ok && psk != "" {
 		peer["pre_shared_key"] = psk
 	}
-	if res, ok := src["reserved"]; ok && res != nil {
+	if res, ok := src["reserved"]; ok {
 		peer["reserved"] = res
 	}
 	ep := object{
 		"type":        "wireguard",
 		"tag":         tag,
-		"address":     src["address"],
 		"private_key": src["private_key"],
+		"address":     src["address"],
 		"peers":       []object{peer},
 	}
-	if mtu, ok := src["mtu"]; ok && mtu != nil {
+	if mtu, ok := src["mtu"]; ok {
 		ep["mtu"] = mtu
-	}
-	if detour, ok := src["detour"]; ok && detour != "" {
-		ep["detour"] = detour
 	}
 	return ep
 }
@@ -58,102 +52,42 @@ func rulesUseProcess(rules []object) bool {
 		if _, ok := r["process_name"]; ok {
 			return true
 		}
-		if _, ok := r["process_path"]; ok {
-			return true
-		}
-		if nested, ok := r["rules"].([]object); ok && rulesUseProcess(nested) {
+		if sub, ok := r["rules"].([]object); ok && rulesUseProcess(sub) {
 			return true
 		}
 	}
 	return false
 }
 
-func (c compiled) routeHTTPThrough(backend, agentPort int, secret string) {
-	inbounds := c.Config["inbounds"].([]object)
-	inbounds[0]["listen_port"] = backend
-	if len(c.HTTP.agents) == 0 {
-		return
+func isBuiltinPolicy(p string) bool {
+	switch strings.ToUpper(strings.TrimSpace(p)) {
+	case "DIRECT", "PROXY", "REJECT", "REJECT-DROP":
+		return true
 	}
-	users := make([]object, 0, len(c.HTTP.agents))
-	for _, agent := range c.HTTP.agents {
-		users = append(users, object{"username": agent.user, "password": secret})
-	}
-	c.Config["inbounds"] = append(inbounds, object{
-		"type": "http", "tag": "http-agent-in", "listen": "127.0.0.1",
-		"listen_port": agentPort, "users": users,
-	})
+	return false
 }
 
-func (c compiled) addHealthChecks(port int, secret string) {
-	const inbound = "group-health"
-	seen := map[string]bool{}
-	var users, rules []object
-	for _, group := range c.Fallbacks {
-		for _, member := range group.Members {
-			if seen[member] {
-				continue
-			}
-			seen[member] = true
-			users = append(users, object{"username": member, "password": secret})
-			rules = append(rules, object{"inbound": []string{inbound}, "auth_user": []string{member}, "action": "route", "outbound": member})
+func clone(src object) object {
+	out := make(object, len(src))
+	for k, v := range src {
+		if m, ok := v.(object); ok {
+			out[k] = clone(m)
+		} else {
+			out[k] = v
 		}
 	}
-	c.Config["inbounds"] = append(c.Config["inbounds"].([]object), object{
-		"type": "http", "tag": inbound, "listen": "127.0.0.1", "listen_port": port, "users": users,
-	})
-	route := c.Config["route"].(object)
-	route["rules"] = append(rules, route["rules"].([]object)...)
+	return out
 }
 
-
-func confProxy(raw string) (object, error) {
-	if strings.Contains(raw, "://") {
-		p, err := parseProfile(raw)
-		return p.Outbound, err
+func validHostName(host string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" || len(host) > 253 || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") {
+		return false
 	}
-	pieces := splitOptions(raw)
-	if len(pieces) < 3 {
-		return nil, fmt.Errorf("не хватает полей")
-	}
-	server, err := serverFields(pieces[1], pieces[2])
-	if err != nil {
-		return nil, err
-	}
-	settings := make(map[string]string)
-	for _, piece := range pieces[3:] {
-		key, value, ok := keyValue(piece)
-		if !ok {
-			return nil, fmt.Errorf("неподдерживаемый параметр")
-		}
-		settings[key] = value
-	}
-	switch strings.ToLower(pieces[0]) {
-	case "socks5", "http", "https":
-		server["type"] = "http"
-		if strings.EqualFold(pieces[0], "socks5") {
-			server["type"], server["version"] = "socks", "5"
-		}
-		if strings.EqualFold(pieces[0], "https") {
-			server["tls"] = object{"enabled": true}
-		}
-		for _, key := range []string{"username", "password"} {
-			if value := settings[key]; value != "" {
-				server[key] = value
-			}
-		}
-		if pieces[0] == "socks5" && settings["udp-relay"] == "false" {
-			server["network"] = "tcp"
-		}
-	case "ss", "shadowsocks":
-		server["type"], server["method"], server["password"] = "shadowsocks", settings["encrypt-method"], settings["password"]
-	default:
-		return nil, fmt.Errorf("неподдерживаемый протокол")
-	}
-	for key := range settings {
-		if !contains([]string{"username", "password", "udp-relay", "encrypt-method"}, key) {
-			return nil, fmt.Errorf("неподдерживаемый параметр")
+	for _, r := range host {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '.' || r == '_') {
+			return false
 		}
 	}
-	return server, nil
+	return true
 }
-

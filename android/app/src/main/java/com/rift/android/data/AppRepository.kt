@@ -415,6 +415,60 @@ class AppRepository(private val context: Context) {
         }
     }
 
+    private fun routingToJson(r: RoutingState): JSONObject {
+        val gArr = JSONArray()
+        for (g in r.groups) {
+            val rulesArr = JSONArray()
+            for (e in g.rules) {
+                rulesArr.put(JSONObject().put("kind", e.kind).put("value", e.value))
+            }
+            gArr.put(
+                JSONObject()
+                    .put("id", g.id)
+                    .put("name", g.name)
+                    .put("icon", g.icon)
+                    .put("policy", g.policy)
+                    .put("enabled", g.enabled)
+                    .put("rules", rulesArr)
+            )
+        }
+        return JSONObject()
+            .put("defaultPolicy", if (r.defaultPolicy.equals("DIRECT", ignoreCase = true)) "DIRECT" else "PROXY")
+            .put("groups", gArr)
+    }
+
+    private fun routingFromJson(obj: JSONObject?): RoutingState {
+        if (obj == null) return RoutingState()
+        val defPol = if (obj.optString("defaultPolicy", "PROXY").equals("DIRECT", ignoreCase = true)) "DIRECT" else "PROXY"
+        val groups = mutableListOf<RuleGroup>()
+        val gArr = obj.optJSONArray("groups") ?: JSONArray()
+        for (i in 0 until gArr.length()) {
+            val go = gArr.optJSONObject(i) ?: continue
+            val name = go.optString("name").trim()
+            if (name.isEmpty()) continue
+            val pol = go.optString("policy", "PROXY").ifBlank { "PROXY" }
+            val rules = mutableListOf<RuleEntry>()
+            val rArr = go.optJSONArray("rules") ?: JSONArray()
+            for (j in 0 until rArr.length()) {
+                val ro = rArr.optJSONObject(j) ?: continue
+                val k = ro.optString("kind").trim().uppercase()
+                val v = ro.optString("value").trim()
+                if (k.isNotEmpty() && v.isNotEmpty()) rules.add(RuleEntry(k, v, pol))
+            }
+            groups.add(
+                RuleGroup(
+                    id = go.optString("id").ifBlank { java.util.UUID.randomUUID().toString().replace("-", "").take(12) },
+                    name = name,
+                    policy = pol,
+                    enabled = go.optBoolean("enabled", true),
+                    icon = go.optString("icon").ifBlank { SingBoxCompiler.autoIconForName(name) },
+                    rules = rules
+                )
+            )
+        }
+        return RoutingState(defaultPolicy = defPol, groups = groups)
+    }
+
     fun exportBackupJson(): String {
         val s = _state.value
         val pArr = JSONArray()
@@ -441,12 +495,6 @@ class AppRepository(private val context: Context) {
                     .put("usage", sub.usage)
             )
         }
-        val docsArr = JSONArray().put(
-            JSONObject()
-                .put("name", s.confName.ifBlank { "rift.conf" })
-                .put("text", s.confText)
-                .put("enabled", true)
-        )
         val settingsObj = JSONObject()
             .put("mode", s.mode)
             .put("theme", s.theme)
@@ -462,25 +510,23 @@ class AppRepository(private val context: Context) {
             .put("schemaVersion", 2)
             .put("exportedAt", Instant.now().toString())
             .put("activeProfileId", s.activeProfileId)
-            .put("activeDoc", s.confName.ifBlank { "rift.conf" })
             .put("profiles", pArr)
             .put("subscriptions", sArr)
-            .put("documents", docsArr)
-            .put("modules", JSONArray())
+            .put("routing", routingToJson(s.routing))
             .put("settings", settingsObj)
             .put("android", androidObj)
             .toString(2)
     }
 
     /**
-     * Full one-tap import: accepts Rift schemaVersion 2 backup, legacy v1 state.json,
-     * Shadowrocket .conf (rules + groups + proxies), or raw server links.
+     * Full one-tap import: accepts Rift schemaVersion 2 backup, legacy 2.5.8 backup,
+     * or raw server links.
      */
     fun importFullContent(fileName: String, content: String): String {
         val trimmed = content.trim()
         if (trimmed.isEmpty()) error("Файл пустой")
 
-        // 1. Rift full JSON backup (schemaVersion 2 or legacy v1 Windows/Android backup)
+        // 1. Rift full JSON backup (schemaVersion 2 or legacy v1/2.5.8 backup)
         if (trimmed.startsWith("{")) {
             val root = JSONObject(trimmed)
             val settingsObj = root.optJSONObject("settings")
@@ -528,21 +574,26 @@ class AppRepository(private val context: Context) {
                 )
             }
 
-            var confName = root.optString("confName").ifBlank { root.optString("activeDoc") }
-            var confText = root.optString("confText")
-            if (confText.isBlank()) {
-                val docs = root.optJSONArray("documents")
-                if (docs != null && docs.length() > 0) {
-                    var chosen = docs.getJSONObject(0)
-                    for (i in 0 until docs.length()) {
-                        val d = docs.getJSONObject(i)
-                        if (d.optString("name") == confName) {
-                            chosen = d
-                            break
+            val importedRouting: RoutingState? = when {
+                root.has("routing") -> routingFromJson(root.optJSONObject("routing"))
+                else -> {
+                    var legacyConf = root.optString("confText")
+                    if (legacyConf.isBlank()) {
+                        val docs = root.optJSONArray("documents")
+                        if (docs != null && docs.length() > 0) {
+                            val activeDoc = root.optString("activeDoc")
+                            var chosen = docs.getJSONObject(0)
+                            for (i in 0 until docs.length()) {
+                                val d = docs.getJSONObject(i)
+                                if (d.optString("name") == activeDoc) {
+                                    chosen = d
+                                    break
+                                }
+                            }
+                            legacyConf = chosen.optString("text")
                         }
                     }
-                    confName = chosen.optString("name", "imported.conf")
-                    confText = chosen.optString("text")
+                    if (legacyConf.isNotBlank()) SingBoxCompiler.parseLegacyConfToRouting(legacyConf) else null
                 }
             }
 
@@ -581,23 +632,14 @@ class AppRepository(private val context: Context) {
                     pingMode = androidObj?.optString("pingMode")?.takeIf { it == "urltest" || it == "tcp" } ?: s.pingMode,
                     appFilterMode = androidObj?.optString("appFilterMode")?.takeIf { it.isNotBlank() } ?: s.appFilterMode,
                     selectedApps = if (appsArr != null) importedApps.toList() else s.selectedApps,
-                    confName = confName.ifBlank { s.confName },
-                    confText = confText.ifBlank { s.confText }
+                    routing = importedRouting ?: s.routing
                 )
             }
-            val groupsCount = ConfManager.parse(_state.value.confText).groups.size
+            val groupsCount = _state.value.routing.groups.size
             return "Импортировано: серверов ${profiles.size}, подписок ${subs.size}, групп правил $groupsCount"
         }
 
-        // 2. Shadowrocket .conf file
-        if (trimmed.contains("[Rule]", ignoreCase = true) || trimmed.contains("[General]", ignoreCase = true)) {
-            val cleanName = fileName.ifBlank { "imported.conf" }
-            update { s -> s.copy(confName = cleanName, confText = trimmed) }
-            val groupsCount = ConfManager.parse(trimmed).groups.size
-            return "Конфигурация «$cleanName» импортирована (групп правил: $groupsCount)"
-        }
-
-        // 3. Plain server links / Base64
+        // 2. Plain server links / Base64
         val (added, _) = addProfilesFromText(trimmed)
         return "Импортировано серверов: $added"
     }
@@ -749,8 +791,7 @@ class AppRepository(private val context: Context) {
                 subUpdateHours = root.optInt("subUpdateHours", 0),
                 appFilterMode = root.optString("appFilterMode", "all"),
                 selectedApps = apps,
-                confName = root.optString("confName", "rift.conf"),
-                confText = root.optString("confText", ConfManager.DEFAULT_CONF).ifBlank { ConfManager.DEFAULT_CONF }
+                routing = if (root.has("routing")) routingFromJson(root.optJSONObject("routing")) else RoutingState()
             )
         }.getOrDefault(AppState())
     }
@@ -767,8 +808,7 @@ class AppRepository(private val context: Context) {
             .put("subUpdateHours", s.subUpdateHours)
             .put("appFilterMode", s.appFilterMode)
             .put("selectedApps", JSONArray(s.selectedApps))
-            .put("confName", s.confName)
-            .put("confText", s.confText)
+            .put("routing", routingToJson(s.routing))
         val pArr = JSONArray()
         for (p in s.profiles) {
             pArr.put(

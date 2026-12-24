@@ -8,7 +8,6 @@ function settings() {
     action: "perf-settings",
     perf: {
       debugLog: Boolean(s.debugLog),
-      disableHttpProxy: Boolean(s.disableHttpProxy),
       dnsStrategy: s.dnsStrategy || "prefer_ipv4",
       secureDns: s.secureDns || "auto",
       tunStack: s.tunStack || "mixed",
@@ -35,10 +34,6 @@ function settings() {
     s.dnsStrategy || "prefer_ipv4",
     value => savePerf({dnsStrategy: value})
   );
-  const fastHttp = element("input");
-  fastHttp.type = "checkbox";
-  fastHttp.checked = Boolean(s.disableHttpProxy);
-  fastHttp.addEventListener("change", () => savePerf({disableHttpProxy: fastHttp.checked}));
   const debugLog = element("input");
   debugLog.type = "checkbox";
   debugLog.checked = Boolean(s.debugLog);
@@ -132,7 +127,6 @@ function settings() {
     setting("Стратегия DNS", dnsStrategy),
     setting("Стек TUN", tunStack),
     setting("MTU для TUN", tunMtu),
-    setting("Быстрый прокси (без HTTP Rewrite / User-Agent)", fastHttp),
     setting("Подробный debug-журнал ядра (снижает скорость)", debugLog),
     element("p", "TUN запускается с правами администратора. Локальный режим открывает прокси на 127.0.0.1.", "setting-note")
   );
@@ -171,7 +165,7 @@ function settings() {
       if (!res?.fallback) {
         await updateState();
         await pollRuntime();
-        notify(`Импортировано: серверов ${res.profiles ?? 0}, подписок ${res.subscriptions ?? 0}, файлов ${res.documents ?? 0}`, false, true);
+        notify(`Импортировано: серверов ${res.profiles ?? 0}, подписок ${res.subscriptions ?? 0}, групп правил ${res.groups ?? 0}`, false, true);
         return;
       }
     } catch (err) {
@@ -186,7 +180,7 @@ function settings() {
       try {
         const text = await file.text();
         const res = await act({action: "import-backup", text}, null);
-        notify(`Импортировано: серверов ${res.profiles ?? 0}, подписок ${res.subscriptions ?? 0}, файлов ${res.documents ?? 0}`, false, true);
+        notify(`Импортировано: серверов ${res.profiles ?? 0}, подписок ${res.subscriptions ?? 0}, групп правил ${res.groups ?? 0}`, false, true);
       } catch (err) {
         notify(err.message || "Ошибка импорта бэкапа", true, true);
       }

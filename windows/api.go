@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
-	"path"
 	"runtime"
 	"slices"
 	"strings"
@@ -17,15 +15,15 @@ import (
 )
 
 type perfEdit struct {
-	DebugLog         bool   `json:"debugLog"`
-	DisableHTTPProxy bool   `json:"disableHttpProxy"`
-	DNSStrategy      string `json:"dnsStrategy"`
-	SecureDNS        string `json:"secureDns"`
-	TUNStack         string `json:"tunStack"`
-	TUNMTU           int    `json:"tunMtu"`
+	DebugLog    bool   `json:"debugLog"`
+	DNSStrategy string `json:"dnsStrategy"`
+	SecureDNS   string `json:"secureDns"`
+	TUNStack    string `json:"tunStack"`
+	TUNMTU      int    `json:"tunMtu"`
 }
 
 type ruleGroupInput struct {
+	ID       string      `json:"id,omitempty"`
 	Original string      `json:"original,omitempty"`
 	Name     string      `json:"name"`
 	Policy   string      `json:"policy"`
@@ -35,28 +33,25 @@ type ruleGroupInput struct {
 }
 
 type actionInput struct {
-	Action    string            `json:"action"`
-	Name      string            `json:"name"`
-	Value     string            `json:"value"`
-	Text      string            `json:"text"`
-	ID        string            `json:"id"`
-	Line      int               `json:"line,omitempty"`
-	Width     int               `json:"width,omitempty"`
-	Height    int               `json:"height,omitempty"`
-	Hours     int               `json:"hours,omitempty"`
-	Enabled   bool              `json:"enabled"`
-	Profile   *profileEdit      `json:"profile,omitempty"`
-	Group     *groupEdit        `json:"group,omitempty"`
-	DNS       map[string]string `json:"dns,omitempty"`
-	Perf      *perfEdit         `json:"perf,omitempty"`
-	RuleGroup *ruleGroupInput   `json:"ruleGroup,omitempty"`
-	RuleEntry *ruleEntry        `json:"ruleEntry,omitempty"`
-	Entries   []ruleEntry       `json:"entries,omitempty"`
+	Action    string          `json:"action"`
+	Name      string          `json:"name"`
+	Value     string          `json:"value"`
+	Text      string          `json:"text"`
+	ID        string          `json:"id"`
+	Width     int             `json:"width,omitempty"`
+	Height    int             `json:"height,omitempty"`
+	Hours     int             `json:"hours,omitempty"`
+	Enabled   bool            `json:"enabled"`
+	Profile   *profileEdit    `json:"profile,omitempty"`
+	Perf      *perfEdit       `json:"perf,omitempty"`
+	RuleGroup *ruleGroupInput `json:"ruleGroup,omitempty"`
+	Entries   []ruleEntry     `json:"entries,omitempty"`
 }
 
 func (app *application) getState(w http.ResponseWriter, _ *http.Request) {
 	app.mu.Lock()
 	defer app.mu.Unlock()
+	ensureRouting(&app.state.Routing)
 	configuration := compile(app.state, 10808, 9090, "preview")
 	view := app.state
 	view.AutoStart = getAutoStart()
@@ -69,24 +64,14 @@ func (app *application) getState(w http.ResponseWriter, _ *http.Request) {
 	for index := range view.Subscriptions {
 		view.Subscriptions[index].URL = ""
 	}
-	groupsByDocument := make(map[string][]groupEdit)
-	for _, docs := range [][]document{view.Documents, view.Modules} {
-		for _, doc := range docs {
-			if groups := documentGroups(doc.Text); len(groups) > 0 {
-				groupsByDocument[doc.Name] = groups
-			}
-		}
-	}
-	parsedRules := parsedRulesView{Groups: []ruleGroup{}, Ungrouped: []ruleEntry{}}
-	for _, doc := range view.Documents {
-		if doc.Name == view.ActiveDoc {
-			parsedRules = parseRuleGroups(doc.Text)
-			break
-		}
-	}
-	respond(w, 200, object{"settings": view, "issues": configuration.RouteIssues, "groupDefinitions": groupsByDocument,
-		"warnings": configuration.Warnings, "routeLabels": configuration.RouteLabels, "groups": configuration.Groups,
-		"ruleGroups": parsedRules.Groups, "ungroupedRules": parsedRules.Ungrouped})
+	respond(w, 200, object{
+		"settings":      view,
+		"issues":        configuration.RouteIssues,
+		"warnings":      configuration.Warnings,
+		"routeLabels":   configuration.RouteLabels,
+		"ruleGroups":    view.Routing.Groups,
+		"defaultPolicy": view.Routing.DefaultPolicy,
+	})
 }
 
 func (app *application) getRuntime(w http.ResponseWriter, r *http.Request) {
@@ -149,16 +134,13 @@ func (app *application) getRuntime(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	active := make(map[string]string)
-	if full || len(e.groups) > 0 || view == "routing" {
+	if full || view == "routing" {
 		var details struct {
 			Proxies map[string]struct{ Now string }
 		}
 		if e.call(r.Context(), "/proxies", &details) == nil {
 			if p, ok := details.Proxies["proxy"]; ok && p.Now != "" {
 				active["proxy"] = p.Now
-			}
-			for _, group := range e.groups {
-				active[group.Tag] = details.Proxies[group.Tag].Now
 			}
 		}
 	}
@@ -198,7 +180,7 @@ func (app *application) getRuntime(w http.ResponseWriter, r *http.Request) {
 		"running": true, "status": "connected", "statusError": "", "port": e.port, "logs": logsPayload,
 		"connections": connPayload, "connectionError": err != nil, "startedAt": e.startedAt, "capture": e.capture, "routeLabels": e.routeLabels,
 		"downBps": e.downBps.Load(), "upBps": e.upBps.Load(), "downTotal": downTotal, "upTotal": upTotal,
-		"groups": e.groups, "activeMembers": active, "recordedDomains": recorded, "recordStartedAt": recordStarted, "recording": recording,
+		"activeMembers": active, "recordedDomains": recorded, "recordStartedAt": recordStarted, "recording": recording,
 	})
 }
 
@@ -516,33 +498,6 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		return app.profileDetails(input.ID)
 	case "save-profile", "copy-profile":
 		return app.saveProfile(r.Context(), input)
-	case "save-group":
-		return app.saveGroup(input)
-	case "save-dns":
-		return out, app.saveDNS(input.Name, input.DNS)
-	case "save-host":
-		return out, app.saveHost(input.Name, input.ID, input.Value, input.Text)
-	case "select-group-member":
-		e := app.core
-		if e == nil || !e.running() {
-			return nil, fmt.Errorf("сначала подключите Rift")
-		}
-		index := slices.IndexFunc(e.groups, func(group proxyGroupView) bool { return group.Tag == input.ID })
-		if index < 0 || e.groups[index].Kind != "select" ||
-			!slices.Contains(e.groups[index].MemberTags, input.Value) {
-			return nil, fmt.Errorf("этот сервер нельзя выбрать вручную в данной группе")
-		}
-		body, err := json.Marshal(object{"name": input.Value})
-		if err != nil {
-			return nil, err
-		}
-		if err := e.request(r.Context(), http.MethodPut, "/proxies/"+url.PathEscape(input.ID), bytes.NewReader(body), nil); err != nil {
-			return nil, err
-		}
-		if app.state.SelectedMembers == nil {
-			app.state.SelectedMembers = make(map[string]string)
-		}
-		app.state.SelectedMembers[e.groups[index].Name] = input.Value
 	case "start-domain-record":
 		if app.core == nil || !app.core.running() || app.core.recorder == nil {
 			return nil, fmt.Errorf("сначала подключите Rift")
@@ -556,51 +511,47 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		}
 		app.core.setDomainRecording(input.Enabled)
 		return object{"recording": input.Enabled}, nil
+	case "routing-default":
+		pol := strings.ToUpper(strings.TrimSpace(input.Value))
+		if pol != "PROXY" && pol != "DIRECT" {
+			return nil, fmt.Errorf("допустимые значения: PROXY или DIRECT")
+		}
+		app.state.Routing.DefaultPolicy = pol
+		if err := app.save(); err != nil {
+			return nil, err
+		}
+		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
 	case "save-rule-group":
 		if input.RuleGroup == nil {
 			return nil, fmt.Errorf("укажите параметры группы правил")
 		}
-		doc, err := app.ensureActiveConfig()
-		if err != nil {
-			return nil, err
-		}
-		updated, err := upsertRuleGroupText(doc.Text, input.RuleGroup.Original, ruleGroup{
+		if err := upsertRuleGroup(&app.state.Routing, input.RuleGroup.Original, ruleGroup{
+			ID:      input.RuleGroup.ID,
 			Name:    input.RuleGroup.Name,
 			Policy:  input.RuleGroup.Policy,
 			Enabled: input.RuleGroup.Enabled,
 			Icon:    input.RuleGroup.Icon,
 			Rules:   input.RuleGroup.Rules,
-		})
-		if err != nil {
+		}); err != nil {
 			return nil, err
 		}
-		if err := app.saveDocumentText(doc, updated); err != nil {
+		if err := app.save(); err != nil {
 			return nil, err
 		}
 		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
 	case "toggle-rule-group":
-		doc, err := app.ensureActiveConfig()
-		if err != nil {
+		if err := toggleRuleGroup(&app.state.Routing, input.Name, input.Enabled); err != nil {
 			return nil, err
 		}
-		updated, err := toggleRuleGroupText(doc.Text, input.Name, input.Enabled)
-		if err != nil {
-			return nil, err
-		}
-		if err := app.saveDocumentText(doc, updated); err != nil {
+		if err := app.save(); err != nil {
 			return nil, err
 		}
 		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
 	case "delete-rule-group":
-		doc, err := app.ensureActiveConfig()
-		if err != nil {
+		if err := deleteRuleGroup(&app.state.Routing, input.Name); err != nil {
 			return nil, err
 		}
-		updated, err := deleteRuleGroupText(doc.Text, input.Name)
-		if err != nil {
-			return nil, err
-		}
-		if err := app.saveDocumentText(doc, updated); err != nil {
+		if err := app.save(); err != nil {
 			return nil, err
 		}
 		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
@@ -608,44 +559,13 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if input.RuleGroup == nil || strings.TrimSpace(input.RuleGroup.Name) == "" {
 			return nil, fmt.Errorf("укажите группу правил")
 		}
-		doc, err := app.ensureActiveConfig()
-		if err != nil {
+		if err := addRulesToGroup(&app.state.Routing, input.RuleGroup.Name, input.RuleGroup.Policy, input.Entries); err != nil {
 			return nil, err
 		}
-		updated, added, err := addRulesToGroupText(doc.Text, input.RuleGroup.Name, input.RuleGroup.Policy, input.RuleGroup.Icon, input.Entries)
-		if err != nil {
+		if err := app.save(); err != nil {
 			return nil, err
 		}
-		if err := app.saveDocumentText(doc, updated); err != nil {
-			return nil, err
-		}
-		return object{"added": added, "reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
-	case "add-manual-rule":
-		if input.RuleEntry == nil {
-			return nil, fmt.Errorf("укажите параметры правила")
-		}
-		doc, err := app.ensureActiveConfig()
-		if err != nil {
-			return nil, err
-		}
-		line := formatRuleLine(*input.RuleEntry)
-		if err := app.saveDocumentText(doc, insertInSection(doc.Text, "Rule", line)); err != nil {
-			return nil, err
-		}
-		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
-	case "delete-manual-rule":
-		doc, err := app.ensureActiveConfig()
-		if err != nil {
-			return nil, err
-		}
-		updated, err := deleteManualRuleText(doc.Text, input.Line, input.Text)
-		if err != nil {
-			return nil, err
-		}
-		if err := app.saveDocumentText(doc, updated); err != nil {
-			return nil, err
-		}
-		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
+		return object{"added": len(input.Entries), "reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
 	case "open-browser":
 		if app.core == nil || !app.core.running() {
 			return nil, fmt.Errorf("Подключите Rift, чтобы открыть браузер через прокси")
@@ -735,7 +655,6 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 			return nil, fmt.Errorf("MTU должен быть от 1280 до 9000")
 		}
 		app.state.DebugLog = input.Perf.DebugLog
-		app.state.DisableHTTPProxy = input.Perf.DisableHTTPProxy
 		app.state.DNSStrategy = input.Perf.DNSStrategy
 		if input.Perf.SecureDNS != "" {
 			app.state.SecureDNS = input.Perf.SecureDNS
@@ -826,116 +745,29 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		app.state.Subscriptions = slices.DeleteFunc(app.state.Subscriptions, func(s subscription) bool { return s.ID == input.ID })
 		app.state.Profiles = slices.DeleteFunc(app.state.Profiles, func(p profile) bool { return p.Source == input.ID })
 		app.selectProfile()
-	case "document":
-		if err := app.putDocument(document{Name: input.Name, Text: input.Text, Enabled: input.Enabled}); err != nil {
-			return nil, err
-		}
-	case "download-document":
-		address, err := safeRemoteURL(input.Value)
-		if err != nil {
-			return nil, err
-		}
-		name := strings.TrimSpace(input.Name)
-		if name == "" {
-			name = path.Base(address.Path)
-		}
-		data, _, err := fetch(r.Context(), address.String())
-		if err != nil {
-			return nil, err
-		}
-		if !slices.ContainsFunc(parseDocument(string(data)), func(line configLine) bool { return line.Section != "" }) &&
-			!strings.HasSuffix(strings.ToLower(name), ".js") {
-			return nil, fmt.Errorf("по ссылке не найден файл конфигурации")
-		}
-		if err := app.addDocument(document{Name: name, Text: string(data)}); err != nil {
-			return nil, err
-		}
-		return object{"name": name}, nil
-	case "duplicate-document":
-		for _, files := range [][]document{app.state.Documents, app.state.Modules} {
-			for _, file := range files {
-				if file.Name == input.Name {
-					return out, app.addDocument(document{Name: strings.TrimSpace(input.Value), Text: file.Text})
-				}
-			}
-		}
-		return nil, fmt.Errorf("файл конфигурации не найден")
-	case "rename-document":
-		oldName := strings.TrimSpace(input.Name)
-		newName := strings.TrimSpace(input.Value)
-		if oldName == "" || newName == "" || strings.ContainsAny(newName, `/\:*?"<>|`+"\r\n") {
-			return nil, fmt.Errorf("укажите корректное название файла")
-		}
-		for _, list := range []*[]document{&app.state.Documents, &app.state.Modules} {
-			idx := slices.IndexFunc(*list, func(d document) bool { return d.Name == oldName })
-			if idx < 0 {
-				continue
-			}
-			oldExt := strings.ToLower(path.Ext(oldName))
-			if path.Ext(newName) == "" && oldExt != "" {
-				newName += oldExt
-			}
-			if !strings.EqualFold(path.Ext(newName), oldExt) {
-				return nil, fmt.Errorf("расширение файла должно остаться %s", oldExt)
-			}
-			if slices.ContainsFunc(*list, func(d document) bool { return d.Name == newName && d.Name != oldName }) {
-				return nil, fmt.Errorf("файл с таким названием уже существует")
-			}
-			(*list)[idx].Name = newName
-			if app.state.ActiveDoc == oldName {
-				app.state.ActiveDoc = newName
-			}
-			out["name"] = newName
-			return out, app.save()
-		}
-		return nil, fmt.Errorf("файл конфигурации не найден")
-	case "delete-document":
-		target := strings.TrimSpace(input.Name)
-		for _, list := range []*[]document{&app.state.Documents, &app.state.Modules} {
-			idx := slices.IndexFunc(*list, func(d document) bool { return d.Name == target })
-			if idx < 0 {
-				continue
-			}
-			if list == &app.state.Documents && app.state.ActiveDoc == target && app.core != nil && app.core.running() {
-				return nil, fmt.Errorf("отключите VPN перед удалением активной конфигурации")
-			}
-			*list = slices.Delete(*list, idx, idx+1)
-			if app.state.ActiveDoc == target {
-				app.state.ActiveDoc = ""
-				if len(app.state.Documents) > 0 {
-					app.state.ActiveDoc = app.state.Documents[0].Name
-				}
-			}
-			return out, app.save()
-		}
-		return nil, fmt.Errorf("файл конфигурации не найден")
-	case "active-document":
-		idx := slices.IndexFunc(app.state.Documents, func(d document) bool { return d.Name == input.Name })
-		if idx < 0 {
-			return nil, fmt.Errorf("конфигурация не найдена")
-		}
-		app.state.ActiveDoc = input.Name
-		app.state.Documents[idx].Enabled = true
 	case "quick-rule":
 		fields := strings.SplitN(input.Text, "\n", 2)
-		if len(fields) != 2 || !validHostName(fields[0]) || strings.ContainsAny(fields[1], ",\r\n") {
+		if len(fields) != 2 || strings.TrimSpace(fields[0]) == "" || strings.TrimSpace(fields[1]) == "" {
 			return nil, fmt.Errorf("укажите домен и политику")
 		}
-		groups := compile(app.state, 10808, 9090, "preview").Groups
-		if !contains([]string{"DIRECT", "PROXY", "REJECT"}, fields[1]) &&
-			!slices.ContainsFunc(groups, func(group proxyGroupView) bool { return group.Name == fields[1] }) {
-			return nil, fmt.Errorf("политика или группа не найдена")
+		domain := strings.TrimSpace(fields[0])
+		pol := strings.TrimSpace(fields[1])
+		groupName := pol
+		switch strings.ToUpper(pol) {
+		case "DIRECT":
+			groupName = "Напрямую"
+		case "PROXY":
+			groupName = "Через VPN"
+		case "REJECT":
+			groupName = "Блокировка"
 		}
-		index := slices.IndexFunc(app.state.Documents, func(d document) bool { return d.Name == app.state.ActiveDoc })
-		if index < 0 {
-			if err := app.putDocument(document{Name: "local.conf", Text: "[Rule]\nFINAL,DIRECT\n", Enabled: true}); err != nil {
-				return nil, err
-			}
-			index = len(app.state.Documents) - 1
+		if err := addRulesToGroup(&app.state.Routing, groupName, pol, []ruleEntry{{Kind: "DOMAIN-SUFFIX", Value: domain}}); err != nil {
+			return nil, err
 		}
-		rule := "DOMAIN-SUFFIX," + fields[0] + "," + fields[1]
-		doc := &app.state.Documents[index]
-		return out, app.saveDocumentText(doc, insertInSection(doc.Text, "Rule", rule))
+		if err := app.save(); err != nil {
+			return nil, err
+		}
+		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
 	default:
 		return nil, fmt.Errorf("неизвестное действие")
 	}

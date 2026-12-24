@@ -57,13 +57,7 @@ func (e *engine) probe(ctx context.Context, address string) (object, error) {
 	}
 	select {
 	case address := <-localAddr:
-		if e.frontend != nil {
-			address = e.frontend.sourceAddress(address)
-		}
 		rule, tag, outbound := probeRoute(e.snapshot(), address)
-		for _, agent := range e.agents {
-			rule = strings.ReplaceAll(rule, "auth_user="+agent.user, "USER-AGENT")
-		}
 		if rule != "" {
 			result["rule"] = rule
 		}

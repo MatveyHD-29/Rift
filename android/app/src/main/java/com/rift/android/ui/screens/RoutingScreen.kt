@@ -89,7 +89,7 @@ internal fun RoutingScreen(
     repository: AppRepository,
     onNotify: (String) -> Unit
 ) {
-    val parsed = remember(state.confText) { ConfManager.parse(state.confText) }
+    val groups = state.routing.groups
     var expanded by remember { mutableStateOf(setOf<String>()) }
     var editingGroup by remember { mutableStateOf<RuleGroup?>(null) }
     var creatingNew by remember { mutableStateOf(false) }
@@ -110,7 +110,7 @@ internal fun RoutingScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PillBtn(p, "Домены (${parsed.groups.size})", primary = subTab == 0) { onSubTabChange(0) }
+                PillBtn(p, "Домены (${groups.size})", primary = subTab == 0) { onSubTabChange(0) }
                 PillBtn(p, "Приложения (${state.selectedApps.size})", primary = subTab == 1) { onSubTabChange(1) }
             }
 
@@ -121,18 +121,38 @@ internal fun RoutingScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 78.dp + LocalBottomBarPadding.current)
                 ) {
-                    if (parsed.groups.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(RiftRadius.Card),
+                            color = p.card,
+                            border = BorderStroke(1.dp, p.line)
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Весь остальной трафик", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = p.ink)
+                                RiftSegmentedControl(
+                                    p = p,
+                                    options = listOf("PROXY" to "Через VPN", "DIRECT" to "Напрямую"),
+                                    selectedKey = if (state.routing.defaultPolicy.equals("DIRECT", ignoreCase = true)) "DIRECT" else "PROXY",
+                                    onSelect = { pol ->
+                                        repository.update { it.copy(routing = it.routing.copy(defaultPolicy = pol)) }
+                                        onNotify(if (pol == "DIRECT") "Остальной трафик: напрямую" else "Остальной трафик: через VPN")
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (groups.isEmpty()) {
                         item {
                             Text(
-                                "Групп правил пока нет. Нажмите «+» внизу справа или импортируйте конфиг.",
+                                "Групп правил пока нет. Нажмите «+» внизу справа.",
                                 color = p.muted,
                                 fontSize = 13.sp,
                                 modifier = Modifier.padding(vertical = 8.dp)
                             )
                         }
                     }
-                    items(parsed.groups.indices.toList(), key = { parsed.groups[it].name }) { idx ->
-                        val g = parsed.groups[idx]
+                    items(groups.indices.toList(), key = { groups[it].id }) { idx ->
+                        val g = groups[idx]
                         val isOpen = g.name in expanded
                         Surface(
                             shape = RoundedCornerShape(RiftRadius.Card),
@@ -171,7 +191,7 @@ internal fun RoutingScreen(
                                         Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp), tint = p.muted)
                                     }
                                     IconButton(onClick = {
-                                        repository.update { it.copy(confText = ConfManager.deleteGroup(it.confText, g.name)) }
+                                        repository.update { it.copy(routing = SingBoxCompiler.deleteGroup(it.routing, g.name)) }
                                         onNotify("Группа «${g.name}» удалена")
                                     }, modifier = Modifier.size(30.dp)) {
                                         Icon(Icons.Outlined.Close, null, Modifier.size(16.dp), tint = p.err)
@@ -179,7 +199,7 @@ internal fun RoutingScreen(
                                     Switch(
                                         checked = g.enabled,
                                         onCheckedChange = { checked ->
-                                            repository.update { it.copy(confText = ConfManager.toggleGroup(it.confText, g.name, checked)) }
+                                            repository.update { it.copy(routing = SingBoxCompiler.toggleGroup(it.routing, g.name, checked)) }
                                         }
                                     )
                                 }
@@ -198,6 +218,7 @@ internal fun RoutingScreen(
                     }
 
                     item {
+                        val defPol = if (state.routing.defaultPolicy.equals("DIRECT", ignoreCase = true)) "DIRECT" else "PROXY"
                         Surface(
                             shape = RoundedCornerShape(RiftRadius.Card),
                             color = p.card,
@@ -210,7 +231,7 @@ internal fun RoutingScreen(
                                 }
                                 Surface(shape = RoundedCornerShape(RiftRadius.Pill), color = p.panel, border = BorderStroke(1.dp, p.line)) {
                                     Text(
-                                        if (parsed.finalPolicy == "PROXY") "VPN · PROXY" else parsed.finalPolicy,
+                                        if (defPol == "PROXY") "VPN · PROXY" else "Напрямую",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = p.ink,
@@ -267,8 +288,8 @@ internal fun RoutingScreen(
                         if (parts.size == 1) RuleEntry("DOMAIN-SUFFIX", parts[0], gPolicy)
                         else RuleEntry(parts[0].uppercase(), parts[1], gPolicy, parts.drop(2).joinToString(","))
                     }
-                    val updated = RuleGroup(cleanName, gPolicy, dialogTarget.enabled, gIcon, entries)
-                    repository.update { it.copy(confText = ConfManager.saveGroup(it.confText, dialogTarget.name, updated)) }
+                    val updated = RuleGroup(cleanName, gPolicy, dialogTarget.enabled, gIcon, entries, dialogTarget.id)
+                    repository.update { it.copy(routing = SingBoxCompiler.saveGroup(it.routing, dialogTarget.name, updated)) }
                     creatingNew = false
                     editingGroup = null
                     onNotify("Группа «$cleanName» сохранена")

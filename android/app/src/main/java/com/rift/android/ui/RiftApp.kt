@@ -138,19 +138,6 @@ fun RiftApp(
         }
     }
 
-    val exportConfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            val conf = repository.state.value.confText
-            context.contentResolver.openOutputStream(uri)?.use { it.write(conf.toByteArray()) }
-                ?: error("Не удалось записать .conf")
-        }.onSuccess {
-            scope.launch { snackbar.showSnackbar("Файл конфигурации экспортирован") }
-        }.onFailure { err ->
-            scope.launch { snackbar.showSnackbar("Ошибка экспорта .conf: ${err.message}") }
-        }
-    }
-
     var availableUpdate by remember { mutableStateOf<Updater.UpdateInfo?>(null) }
 
     LaunchedEffect(Unit) {
@@ -246,7 +233,6 @@ fun RiftApp(
             Triple("Серверы", "Серверы", 1),
             Triple("Маршруты", "Маршрутизация", 2),
             Triple("Логи", "Логи и домены", 3),
-            Triple("Конфиг", "Конфигурация", 5),
             Triple("Настройки", "Настройки", 4)
         )
         BoxWithConstraints(
@@ -260,7 +246,6 @@ fun RiftApp(
                 1 -> "Серверы"
                 2 -> "Маршрутизация"
                 3 -> "Логи и домены"
-                5 -> "Конфигурация"
                 else -> "Настройки"
             }
             val logoStyle = if (p.isDark) "dark" else "light"
@@ -422,14 +407,6 @@ fun RiftApp(
                                     repository = repository,
                                     onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                                 )
-                                5 -> ConfigsScreen(
-                                    p = p,
-                                    state = state,
-                                    repository = repository,
-                                    onImportConf = { importFileLauncher.launch(arrayOf("*/*")) },
-                                    onExportConf = { exportConfLauncher.launch(state.confName.ifBlank { "rift.conf" }) },
-                                    onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
-                                )
                                 else -> SettingsScreen(
                                     p = p,
                                     state = state,
@@ -438,8 +415,6 @@ fun RiftApp(
                                     repository = repository,
                                     onImportFull = { importFileLauncher.launch(arrayOf("*/*")) },
                                     onExportFull = { exportFileLauncher.launch("rift-backup.json") },
-                                    onImportConf = { importFileLauncher.launch(arrayOf("*/*")) },
-                                    onExportConf = { exportConfLauncher.launch(state.confName.ifBlank { "rift.conf" }) },
                                     onChangeLauncherIcon = onChangeLauncherIcon,
                                     onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                                 )

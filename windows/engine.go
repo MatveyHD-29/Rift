@@ -29,23 +29,19 @@ var escapeColor = regexp.MustCompile("\x1b\\[[0-9;]*m")
 type engine struct {
 	cmd         *exec.Cmd
 	done        chan struct{}
-	port        int
-	apiPort     int
-	healthPort  int
-	secret      string
-	dir         string
-	mu          sync.Mutex
-	logs        []string
-	startedAt   time.Time
-	routeLabels map[string]string
-	groups      []proxyGroupView
-	agents      []agentRule
-	frontend     *proxyFrontend
+	port         int
+	apiPort      int
+	secret       string
+	dir          string
+	mu           sync.Mutex
+	logs         []string
+	startedAt    time.Time
+	routeLabels  map[string]string
 	recorder     *domainRecorder
 	recordMu     sync.Mutex
 	recordCancel context.CancelFunc
 	apiClient    *http.Client
-	capture     string
+	capture      string
 	err         error
 	downBps     atomic.Int64
 	upBps       atomic.Int64
@@ -147,47 +143,8 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 	}
 	compiled := compile(s, e.port, e.apiPort, e.secret)
 	e.routeLabels, e.capture = compiled.RouteLabels, s.Capture
-	if s.Mode == "rules" {
-		e.groups = compiled.Groups
-	}
-	e.agents = compiled.HTTP.agents
 	if len(compiled.RouteIssues) > 0 {
-		return nil, fmt.Errorf("проверьте совместимость: %s", strings.Join(compiled.RouteIssues[:min(5, len(compiled.RouteIssues))], "; "))
-	}
-	var socket net.Listener
-	var backend, agentPort int
-	if compiled.HTTP.enabled() {
-		socket, err = net.Listen("tcp4", loopback(e.port))
-		if err != nil {
-			return nil, err
-		}
-		defer func() {
-			if e.frontend == nil {
-				_ = socket.Close()
-			}
-		}()
-		for backend == 0 || backend == e.apiPort {
-			if backend, err = freePort(); err != nil {
-				return nil, err
-			}
-		}
-		if len(compiled.HTTP.agents) != 0 {
-			for agentPort == 0 || agentPort == backend || agentPort == e.apiPort {
-				if agentPort, err = freePort(); err != nil {
-					return nil, err
-				}
-			}
-		}
-		compiled.routeHTTPThrough(backend, agentPort, e.secret)
-	}
-	if s.Mode == "rules" && len(compiled.Fallbacks) > 0 {
-		for e.healthPort == 0 || e.healthPort == e.port || e.healthPort == e.apiPort ||
-			e.healthPort == backend || e.healthPort == agentPort {
-			if e.healthPort, err = freePort(); err != nil {
-				return nil, err
-			}
-		}
-		compiled.addHealthChecks(e.healthPort, e.secret)
+		return nil, fmt.Errorf("проверьте настройки: %s", strings.Join(compiled.RouteIssues[:min(5, len(compiled.RouteIssues))], "; "))
 	}
 	if _, err := os.Stat(app.binary); err != nil {
 		return nil, fmt.Errorf("рядом с Rift не найден sing-box")
@@ -317,21 +274,8 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 		case <-ticker.C:
 			var version object
 			if e.call(ctx, "/version", &version) == nil {
-				if socket != nil {
-					e.frontend = startProxyFrontend(socket, backend, agentPort, e.secret, compiled.HTTP)
-					go func() {
-						<-e.done
-						_ = socket.Close()
-						_ = e.frontend.server.Close()
-					}()
-				}
 				e.startedAt = time.Now()
 				go e.streamTraffic()
-				if s.Mode == "rules" {
-					for _, group := range compiled.Fallbacks {
-						go e.monitorFallback(group)
-					}
-				}
 				return e, nil
 			}
 		}
@@ -485,13 +429,6 @@ func (e *engine) stop() {
 		e.recordCancel = nil
 	}
 	e.recordMu.Unlock()
-	if e.frontend != nil {
-		_ = e.frontend.Listener.Close()
-		_ = e.frontend.server.Close()
-		if e.frontend.transport != nil {
-			e.frontend.transport.CloseIdleConnections()
-		}
-	}
 	if e.apiClient != nil {
 		e.apiClient.CloseIdleConnections()
 	}
@@ -544,28 +481,6 @@ func materializeSets(ctx context.Context, dir, cache string, c compiled) error {
 				prefixes = append(prefixes, item.Prefix)
 			}
 			raw, err = json.Marshal(object{"version": 3, "rules": []object{{"ip_cidr": prefixes}}})
-			if err != nil {
-				return err
-			}
-			format = "source"
-		}
-		if format == "shadowrocket" {
-			var rules []object
-			for i, line := range strings.Split(strings.TrimPrefix(string(raw), "\uFEFF"), "\n") {
-				line = strings.TrimSpace(line)
-				if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-					continue
-				}
-				rule, err := listRule(line)
-				if err != nil {
-					return fmt.Errorf("набор правил %s, строка %d: %w", tag, i+1, err)
-				}
-				rules = append(rules, rule)
-			}
-			if len(rules) == 0 {
-				return fmt.Errorf("набор правил %s пуст", tag)
-			}
-			raw, err = json.Marshal(object{"version": 3, "rules": rules})
 			if err != nil {
 				return err
 			}
@@ -668,61 +583,6 @@ func icmpPingHost(ctx context.Context, host string) (int, error) {
 		ms = 1
 	}
 	return ms, nil
-}
-
-func (e *engine) monitorFallback(group fallbackGroup) {
-	ticker := time.NewTicker(group.Interval)
-	defer ticker.Stop()
-	last := ""
-	for {
-		for _, member := range group.Members {
-			select {
-			case <-e.done:
-				return
-			default:
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), group.Timeout)
-			available := e.testGroupMember(ctx, member, group.URL)
-			cancel()
-			if !available {
-				continue
-			}
-			if member != last {
-				raw, _ := json.Marshal(object{"name": member})
-				if e.request(context.Background(), http.MethodPut, "/proxies/"+url.PathEscape(group.Tag), strings.NewReader(string(raw)), nil) == nil {
-					last = member
-				}
-			}
-			break
-		}
-		select {
-		case <-e.done:
-			return
-		case <-ticker.C:
-		}
-	}
-}
-
-func (e *engine) testGroupMember(ctx context.Context, member, address string) bool {
-	proxy := &url.URL{
-		Scheme: "http", Host: loopback(e.healthPort),
-		User: url.UserPassword(member, e.secret),
-	}
-	transport := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
-	request, err := http.NewRequestWithContext(ctx, http.MethodHead, address, nil)
-	if err != nil {
-		return false
-	}
-	response, err := client.Do(request)
-	if err != nil {
-		return false
-	}
-	response.Body.Close()
-	return response.StatusCode >= 200 && response.StatusCode < 400
 }
 
 func (e *engine) speedTest(ctx context.Context) (object, error) {

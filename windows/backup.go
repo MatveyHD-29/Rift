@@ -19,25 +19,21 @@ type backupSettingsV2 struct {
 }
 
 type backupWindowsV2 struct {
-	Capture          string            `json:"capture,omitempty"`
-	DebugLog         bool              `json:"debugLog,omitempty"`
-	DisableHTTPProxy bool              `json:"disableHttpProxy,omitempty"`
-	DNSStrategy      string            `json:"dnsStrategy,omitempty"`
-	TUNStack         string            `json:"tunStack,omitempty"`
-	TUNMTU           int               `json:"tunMtu,omitempty"`
-	SelectedMembers  map[string]string `json:"selectedMembers,omitempty"`
-	AutoStart        bool              `json:"autoStart,omitempty"`
+	Capture     string `json:"capture,omitempty"`
+	DebugLog    bool   `json:"debugLog,omitempty"`
+	DNSStrategy string `json:"dnsStrategy,omitempty"`
+	TUNStack    string `json:"tunStack,omitempty"`
+	TUNMTU      int    `json:"tunMtu,omitempty"`
+	AutoStart   bool   `json:"autoStart,omitempty"`
 }
 
 type backupV2 struct {
 	SchemaVersion   int              `json:"schemaVersion"`
 	ExportedAt      string           `json:"exportedAt"`
 	ActiveProfileID string           `json:"activeProfileId,omitempty"`
-	ActiveDoc       string           `json:"activeDoc,omitempty"`
 	Profiles        []profile        `json:"profiles"`
 	Subscriptions   []subscription   `json:"subscriptions"`
-	Documents       []document       `json:"documents"`
-	Modules         []document       `json:"modules"`
+	Routing         routingState     `json:"routing"`
 	Settings        backupSettingsV2 `json:"settings"`
 	Windows         backupWindowsV2  `json:"windows"`
 }
@@ -51,15 +47,14 @@ func (app *application) exportBackupJSON() ([]byte, error) {
 	app.mu.Lock()
 	s := app.state
 	app.mu.Unlock()
+	ensureRouting(&s.Routing)
 	doc := backupV2{
 		SchemaVersion:   backupSchemaVersion,
 		ExportedAt:      time.Now().UTC().Format(time.RFC3339),
 		ActiveProfileID: s.ActiveProfile,
-		ActiveDoc:       s.ActiveDoc,
 		Profiles:        s.Profiles,
 		Subscriptions:   s.Subscriptions,
-		Documents:       s.Documents,
-		Modules:         s.Modules,
+		Routing:         s.Routing,
 		Settings: backupSettingsV2{
 			Mode:           s.Mode,
 			Theme:          s.Theme,
@@ -68,14 +63,12 @@ func (app *application) exportBackupJSON() ([]byte, error) {
 			SubUpdateHours: s.SubUpdateHours,
 		},
 		Windows: backupWindowsV2{
-			Capture:          s.Capture,
-			DebugLog:         s.DebugLog,
-			DisableHTTPProxy: s.DisableHTTPProxy,
-			DNSStrategy:      s.DNSStrategy,
-			TUNStack:         s.TUNStack,
-			TUNMTU:           s.TUNMTU,
-			SelectedMembers:  s.SelectedMembers,
-			AutoStart:        s.AutoStart,
+			Capture:     s.Capture,
+			DebugLog:    s.DebugLog,
+			DNSStrategy: s.DNSStrategy,
+			TUNStack:    s.TUNStack,
+			TUNMTU:      s.TUNMTU,
+			AutoStart:   s.AutoStart,
 		},
 	}
 	if doc.Profiles == nil {
@@ -83,12 +76,6 @@ func (app *application) exportBackupJSON() ([]byte, error) {
 	}
 	if doc.Subscriptions == nil {
 		doc.Subscriptions = []subscription{}
-	}
-	if doc.Documents == nil {
-		doc.Documents = []document{}
-	}
-	if doc.Modules == nil {
-		doc.Modules = []document{}
 	}
 	return json.MarshalIndent(doc, "", "  ")
 }
@@ -103,7 +90,7 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 		return nil, fmt.Errorf("некорректный JSON резервной копии")
 	}
 	hasKnownKey := false
-	for _, k := range []string{"schemaVersion", "profiles", "subscriptions", "documents", "modules", "confText", "mode", "capture", "activeProfile", "activeProfileId", "activeDoc"} {
+	for _, k := range []string{"schemaVersion", "profiles", "subscriptions", "routing", "documents", "confText", "mode", "capture", "activeProfile", "activeProfileId"} {
 		if _, ok := payload[k]; ok {
 			hasKnownKey = true
 			break
@@ -118,7 +105,6 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 		return nil, fmt.Errorf("некорректная структура резервной копии: %v", err)
 	}
 
-	// Unpack schemaVersion 2 nested settings & windows blocks (while keeping v1 flat compatibility)
 	var settingsMap, windowsMap map[string]json.RawMessage
 	var settingsV2 backupSettingsV2
 	var windowsV2 backupWindowsV2
@@ -141,13 +127,8 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 		return ok
 	}
 
-	// Also support legacy Android v1 backup format (profiles with outboundJson string + confText/confName + activeProfileId)
+	// Support legacy Android v1 backup profiles with outboundJson string
 	var androidProfiles []struct {
-		ID           string `json:"id"`
-		Name         string `json:"name"`
-		OriginalName string `json:"originalName"`
-		CustomName   bool   `json:"customName"`
-		Source       string `json:"source"`
 		OutboundJson string `json:"outboundJson"`
 	}
 	if pRaw, ok := payload["profiles"]; ok {
@@ -175,13 +156,48 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 		}
 	}
 
-	var confText, confName, activeProfileID string
-	if ct, ok := payload["confText"]; ok {
-		_ = json.Unmarshal(ct, &confText)
+	// Support native JSON routing OR seamless migration from legacy 2.5.8 documents[] / confText
+	var importedRouting *routingState
+	if rRaw, ok := payload["routing"]; ok {
+		var r routingState
+		if json.Unmarshal(rRaw, &r) == nil {
+			ensureRouting(&r)
+			importedRouting = &r
+		}
+	} else {
+		var confText string
+		if ct, ok := payload["confText"]; ok {
+			_ = json.Unmarshal(ct, &confText)
+		}
+		if strings.TrimSpace(confText) == "" {
+			if docsRaw, ok := payload["documents"]; ok {
+				var docs []struct {
+					Name string `json:"name"`
+					Text string `json:"text"`
+				}
+				if json.Unmarshal(docsRaw, &docs) == nil && len(docs) > 0 {
+					var activeDoc string
+					if ad, ok := payload["activeDoc"]; ok {
+						_ = json.Unmarshal(ad, &activeDoc)
+					}
+					chosen := docs[0].Text
+					for _, d := range docs {
+						if d.Name == activeDoc && strings.TrimSpace(d.Text) != "" {
+							chosen = d.Text
+							break
+						}
+					}
+					confText = chosen
+				}
+			}
+		}
+		if strings.TrimSpace(confText) != "" {
+			r := parseLegacyConfToRouting(confText)
+			importedRouting = &r
+		}
 	}
-	if cn, ok := payload["confName"]; ok {
-		_ = json.Unmarshal(cn, &confName)
-	}
+
+	var activeProfileID string
 	if ap, ok := payload["activeProfileId"]; ok {
 		_ = json.Unmarshal(ap, &activeProfileID)
 	}
@@ -195,28 +211,8 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 	if _, ok := payload["subscriptions"]; ok {
 		app.state.Subscriptions = winState.Subscriptions
 	}
-	if _, ok := payload["documents"]; ok {
-		app.state.Documents = winState.Documents
-		if _, hasActive := payload["activeDoc"]; hasActive {
-			app.state.ActiveDoc = winState.ActiveDoc
-		} else if len(winState.Documents) > 0 {
-			app.state.ActiveDoc = winState.Documents[0].Name
-		} else {
-			app.state.ActiveDoc = ""
-		}
-	} else if strings.TrimSpace(confText) != "" {
-		name := strings.TrimSpace(confName)
-		if name == "" {
-			name = "rift.conf"
-		}
-		if !strings.HasSuffix(strings.ToLower(name), ".conf") {
-			name += ".conf"
-		}
-		_ = app.putDocument(document{Name: name, Text: confText, Enabled: true})
-		app.state.ActiveDoc = name
-	}
-	if _, ok := payload["modules"]; ok {
-		app.state.Modules = winState.Modules
+	if importedRouting != nil {
+		app.state.Routing = *importedRouting
 	}
 	if activeProfileID != "" {
 		app.state.ActiveProfile = activeProfileID
@@ -250,11 +246,6 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 	} else if _, ok := payload["debugLog"]; ok {
 		app.state.DebugLog = winState.DebugLog
 	}
-	if _, ok := windowsMap["disableHttpProxy"]; ok {
-		app.state.DisableHTTPProxy = windowsV2.DisableHTTPProxy
-	} else if _, ok := payload["disableHttpProxy"]; ok {
-		app.state.DisableHTTPProxy = winState.DisableHTTPProxy
-	}
 	if _, ok := windowsMap["dnsStrategy"]; ok {
 		app.state.DNSStrategy = windowsV2.DNSStrategy
 	} else if _, ok := payload["dnsStrategy"]; ok {
@@ -278,11 +269,6 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 		app.state.TUNMTU = windowsV2.TUNMTU
 	} else if _, ok := payload["tunMtu"]; ok {
 		app.state.TUNMTU = winState.TUNMTU
-	}
-	if _, ok := windowsMap["selectedMembers"]; ok {
-		app.state.SelectedMembers = windowsV2.SelectedMembers
-	} else if _, ok := payload["selectedMembers"]; ok {
-		app.state.SelectedMembers = winState.SelectedMembers
 	}
 
 	theme := settingsV2.Theme
@@ -324,6 +310,6 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 	return object{
 		"profiles":      len(app.state.Profiles),
 		"subscriptions": len(app.state.Subscriptions),
-		"documents":     len(app.state.Documents),
+		"groups":        len(app.state.Routing.Groups),
 	}, nil
 }

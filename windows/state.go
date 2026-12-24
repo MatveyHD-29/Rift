@@ -1,28 +1,24 @@
 package main
 
 type state struct {
-	Profiles         []profile      `json:"profiles"`
-	Subscriptions    []subscription `json:"subscriptions"`
-	Documents        []document     `json:"documents"`
-	Modules          []document     `json:"modules"`
-	ActiveDoc        string         `json:"activeDoc"`
-	ActiveProfile    string         `json:"activeProfile"`
-	Mode             string         `json:"mode"`
-	Capture          string         `json:"capture"`
-	DebugLog         bool              `json:"debugLog,omitempty"`
-	DisableHTTPProxy bool              `json:"disableHttpProxy,omitempty"`
-	DNSStrategy      string            `json:"dnsStrategy,omitempty"`
-	SecureDNS        string            `json:"secureDns,omitempty"`
-	TUNStack         string            `json:"tunStack,omitempty"`
-	TUNMTU           int               `json:"tunMtu,omitempty"`
-	SelectedMembers  map[string]string `json:"selectedMembers,omitempty"`
-	WindowWidth      int               `json:"windowWidth,omitempty"`
-	WindowHeight     int               `json:"windowHeight,omitempty"`
-	Theme            string            `json:"theme,omitempty"`
-	AutoStart        bool              `json:"autoStart,omitempty"`
-	SubUpdateHours         int               `json:"subUpdateHours,omitempty"`
-	AppIcon                string            `json:"appIcon,omitempty"`
-	DesktopShortcutCreated bool              `json:"desktopShortcutCreated,omitempty"`
+	Profiles               []profile      `json:"profiles"`
+	Subscriptions          []subscription `json:"subscriptions"`
+	Routing                routingState   `json:"routing"`
+	ActiveProfile          string         `json:"activeProfile"`
+	Mode                   string         `json:"mode"`
+	Capture                string         `json:"capture"`
+	DebugLog               bool           `json:"debugLog,omitempty"`
+	DNSStrategy            string         `json:"dnsStrategy,omitempty"`
+	SecureDNS              string         `json:"secureDns,omitempty"`
+	TUNStack               string         `json:"tunStack,omitempty"`
+	TUNMTU                 int            `json:"tunMtu,omitempty"`
+	WindowWidth            int            `json:"windowWidth,omitempty"`
+	WindowHeight           int            `json:"windowHeight,omitempty"`
+	Theme                  string         `json:"theme,omitempty"`
+	AutoStart              bool           `json:"autoStart,omitempty"`
+	SubUpdateHours         int            `json:"subUpdateHours,omitempty"`
+	AppIcon                string         `json:"appIcon,omitempty"`
+	DesktopShortcutCreated bool           `json:"desktopShortcutCreated,omitempty"`
 }
 
 type subscription struct {
@@ -33,3 +29,21 @@ type subscription struct {
 	Updated string `json:"updated,omitempty"`
 }
 
+type ruleEntry struct {
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+}
+
+type ruleGroup struct {
+	ID      string      `json:"id"`
+	Name    string      `json:"name"`
+	Icon    string      `json:"icon,omitempty"`
+	Policy  string      `json:"policy"`
+	Enabled bool        `json:"enabled"`
+	Rules   []ruleEntry `json:"rules"`
+}
+
+type routingState struct {
+	DefaultPolicy string      `json:"defaultPolicy"` // "PROXY" | "DIRECT"
+	Groups        []ruleGroup `json:"groups"`
+}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,28 +14,9 @@ import (
 type compiled struct {
 	Config      object
 	Sets        []object
+	RouteLabels map[string]string
 	RouteIssues []string
 	Warnings    []string
-	Fallbacks   []fallbackGroup
-	RouteLabels map[string]string
-	HTTP        httpRules
-	Groups      []proxyGroupView
-}
-
-type proxyGroupView struct {
-	Tag        string   `json:"tag"`
-	Name       string   `json:"name"`
-	Kind       string   `json:"kind"`
-	Members    []string `json:"members"`
-	MemberTags []string `json:"memberTags"`
-}
-
-type fallbackGroup struct {
-	Tag      string
-	Members  []string
-	URL      string
-	Interval time.Duration
-	Timeout  time.Duration
 }
 
 func compile(s state, port, apiPort int, secret string) compiled {
@@ -44,376 +24,94 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	outbounds := []object{{"type": "direct", "tag": "direct"}}
 	var endpoints []object
 	tags := map[string]string{"DIRECT": "direct", "REJECT": "reject", "REJECT-DROP": "reject", "PROXY": "proxy"}
-	selected := ""
-	selectedType := ""
-	var allProfileTags []string
-	for _, profile := range s.Profiles {
-		tag := "node-" + profile.ID
-		if profile.Outbound["type"] == "wireguard" {
-			endpoints = append(endpoints, wireguardEndpoint(tag, profile.Outbound))
+	var proxyMembers []string
+
+	for _, p := range s.Profiles {
+		tag := "node-" + p.ID
+		outbound := clone(p.Outbound)
+		outbound["tag"] = tag
+		if fmt.Sprint(outbound["type"]) == "wireguard" {
+			endpoints = append(endpoints, wireguardEndpoint(tag, outbound))
 		} else {
-			outbound := object{"tag": tag}
-			for key, value := range profile.Outbound {
-				outbound[key] = value
-			}
 			tuneOutbound(outbound)
 			outbounds = append(outbounds, outbound)
 		}
-		allProfileTags = append(allProfileTags, tag)
-		result.RouteLabels[tag] = profile.Name
-		tags[profile.ID] = tag
-		if _, exists := tags[profile.Name]; !exists {
-			tags[profile.Name] = tag
-		}
-		if selected == "" || profile.ID == s.ActiveProfile {
-			selected = tag
-			selectedType, _ = profile.Outbound["type"].(string)
+		result.RouteLabels[tag] = p.Name
+		proxyMembers = append(proxyMembers, tag)
+		if _, exists := tags[strings.ToUpper(p.Name)]; !exists {
+			tags[strings.ToUpper(p.Name)] = tag
 		}
 	}
-	var docs []document
-	if s.Mode == "rules" {
-		for _, module := range s.Modules {
-			if module.Enabled {
-				docs = append(docs, module)
-			}
-		}
-		for _, doc := range s.Documents {
-			if doc.Name == s.ActiveDoc && doc.Enabled {
-				docs = append(docs, doc)
-				break
-			}
-		}
+
+	selected := ""
+	if s.ActiveProfile != "" {
+		selected = "node-" + s.ActiveProfile
 	}
-	var groupLines, routeLines, hostLines, rewriteLines []configLine
-	general := make(map[string]string)
-	for _, doc := range docs {
-		unknown := make(map[string]bool)
-		for _, line := range parseDocument(doc.Text) {
-			switch line.Section {
-			case "proxy":
-				name, rhs, ok := keyValue(line.Text)
-				outbound, err := confProxy(rhs)
-				if !ok || name == "" || err != nil {
-					result.Warnings = append(result.Warnings, fmt.Sprintf("%s, строка %d: формат сервера пока не поддерживается", doc.Name, line.Number))
-					continue
-				}
-				if _, exists := tags[name]; exists {
-					continue
-				}
-				tag := fmt.Sprintf("conf-node-%d", len(outbounds))
-				tags[name], outbound["tag"] = tag, tag
-				tuneOutbound(outbound)
-				result.RouteLabels[tag] = name
-				outbounds = append(outbounds, outbound)
-				if selected == "" {
-					selected = tag
-					selectedType, _ = outbound["type"].(string)
-				}
-			case "proxy group":
-				groupLines = append(groupLines, line)
-			case "rule":
-				routeLines = append(routeLines, line)
-			case "host":
-				hostLines = append(hostLines, line)
-			case "url rewrite":
-				rewriteLines = append(rewriteLines, line)
-			case "general":
-				key, value, ok := keyValue(line.Text)
-				key = strings.ToLower(key)
-				if _, exists := general[key]; ok && !exists {
-					general[key] = value
-				}
-			default:
-				if !unknown[line.Section] {
-					unknown[line.Section] = true
-					result.Warnings = append(result.Warnings, fmt.Sprintf("%s: секция [%s] сохранена без выполнения", doc.Name, line.Section))
-				}
-			}
-		}
-	}
-	if selected == "" {
-		delete(tags, "PROXY")
-	} else {
-		proxyMembers := allProfileTags
-		if !slices.Contains(proxyMembers, selected) {
-			proxyMembers = append([]string{selected}, proxyMembers...)
-		}
-		outbounds = append(outbounds, object{"type": "selector", "tag": "proxy", "outbounds": proxyMembers, "default": selected})
-	}
-	if s.Mode == "rules" {
-		for key := range general {
-			if !contains([]string{"dns-server", "fallback-dns-server", "dns-direct-system", "skip-proxy", "ipv6", "prefer-ipv6",
-				"tun-excluded-routes", "use-local-host-item-for-proxy", "always-reject-url-rewrite"}, key) {
-				result.Warnings = append(result.Warnings, "[General]: "+key+" сохранён без применения")
-			}
-		}
-	}
-	for _, line := range groupLines {
-		name, _, ok := keyValue(line.Text)
-		if _, exists := tags[name]; ok && !exists && name != "" {
-			tags[name] = fmt.Sprintf("group-%d", len(tags))
-			tags[strings.ToUpper(name)] = tags[name]
-			result.RouteLabels[tags[name]] = name
-		}
-	}
-	policy := func(name string) (string, bool) {
-		tag, ok := tags[name]
-		if !ok {
-			tag, ok = tags[strings.ToUpper(name)]
-		}
-		return tag, ok
-	}
-	var groupIssues []string
-	added := make(map[string]bool)
-	for _, line := range groupLines {
-		name, rhs, ok := keyValue(line.Text)
-		groupTag := tags[name]
-		if !ok || !strings.HasPrefix(groupTag, "group-") || added[groupTag] {
-			continue
-		}
-		options := splitOptions(rhs)
-		kind := strings.ToLower(options[0])
-		switch kind {
-		case "select", "fallback":
-			kind = "selector"
-		case "url-test":
-			kind = "urltest"
-		default:
-			groupIssues = append(groupIssues, fmt.Sprintf("группа %s: тип %s пока не поддерживается", name, kind))
-			continue
-		}
-		settings := object{"type": kind, "tag": groupTag}
-		var members []string
-		var memberNames []string
-		var filter *regexp.Regexp
-		useSubscriptions := false
-		defaultMember := -1
-		isFallback := strings.EqualFold(options[0], "fallback")
-		fallback := fallbackGroup{Tag: groupTag, URL: "https://www.gstatic.com/generate_204", Interval: 5 * time.Minute, Timeout: 5 * time.Second}
-		for _, option := range options[1:] {
-			if key, val, setting := keyValue(option); setting {
-				switch key {
-				case "url":
-					if _, err := safeRemoteURL(val); err != nil {
-						groupIssues = append(groupIssues, fmt.Sprintf("группа %s: некорректная ссылка теста", name))
-					} else if isFallback {
-						fallback.URL = val
-					} else if kind == "urltest" {
-						settings["url"] = val
-					}
-				case "interval", "timeout":
-					duration, err := strconv.Atoi(val)
-					if err != nil || duration <= 0 || duration > 86400 {
-						groupIssues = append(groupIssues, fmt.Sprintf("группа %s: некорректное время %s", name, key))
-					} else if isFallback && key == "timeout" {
-						fallback.Timeout = time.Duration(duration) * time.Second
-					} else if isFallback {
-						fallback.Interval = time.Duration(duration) * time.Second
-					} else if kind == "urltest" && key == "interval" {
-						settings["interval"] = val + "s"
-					}
-				case "policy-regex-filter":
-					pattern, err := regexp.Compile(val)
-					if err != nil {
-						groupIssues = append(groupIssues, fmt.Sprintf("группа %s: некорректный фильтр", name))
-						continue
-					}
-					filter = pattern
-				case "use":
-					if val != "true" && val != "false" {
-						groupIssues = append(groupIssues, fmt.Sprintf("группа %s: некорректное значение use", name))
-					}
-					useSubscriptions = val == "true"
-				case "select", "tolerance":
-					number, err := strconv.Atoi(val)
-					if err != nil || number < 0 || number > 65535 {
-						groupIssues = append(groupIssues, fmt.Sprintf("группа %s: некорректное значение %s", name, key))
-					} else if key == "select" {
-						defaultMember = number
-					} else if kind == "urltest" {
-						settings["tolerance"] = number
-					}
-				default:
-					groupIssues = append(groupIssues, fmt.Sprintf("группа %s: параметр %s пока не поддерживается", name, key))
-				}
-				continue
-			}
-			memberNames = append(memberNames, option)
-		}
-		hasNamedSubscription := false
-		for _, option := range memberNames {
-			sub := slices.IndexFunc(s.Subscriptions, func(sub subscription) bool { return sub.Name == option || sub.ID == option })
-			if sub >= 0 && useSubscriptions {
-				hasNamedSubscription = true
-				for _, node := range s.Profiles {
-					if node.Source == s.Subscriptions[sub].ID && (filter == nil || filter.MatchString(node.Name)) {
-						members = append(members, "node-"+node.ID)
-					}
-				}
-			} else if member, exists := policy(option); exists && member != groupTag && member != "reject" {
-				members = append(members, member)
-			} else {
-				result.Warnings = append(result.Warnings, fmt.Sprintf("группа %s: пропущен недоступный участник %s", name, option))
-			}
-		}
-		if !hasNamedSubscription && (useSubscriptions || filter != nil) {
-			for _, node := range s.Profiles {
-				if (!useSubscriptions || node.Source != "") && (filter == nil || filter.MatchString(node.Name)) {
-					members = append(members, "node-"+node.ID)
-				}
-			}
-		}
-		seen := make(map[string]bool)
-		members = slices.DeleteFunc(members, func(member string) bool {
-			alreadySeen := seen[member]
-			seen[member] = true
-			return alreadySeen
-		})
-		if len(members) == 0 {
-			if selected != "" {
-				members = []string{selected}
-				result.Warnings = append(result.Warnings, fmt.Sprintf("группа %s: нет участников, используется основной сервер", name))
-			} else {
-				members = []string{"direct"}
-				result.Warnings = append(result.Warnings, fmt.Sprintf("группа %s: нет участников, используется DIRECT", name))
-			}
-		}
-		settings["outbounds"] = members
-		if kind == "selector" {
-			if saved := s.SelectedMembers[name]; saved != "" && slices.Contains(members, saved) {
-				settings["default"] = saved
-			} else if defaultMember >= 0 && defaultMember < len(members) {
-				settings["default"] = members[defaultMember]
-			}
-		}
-		displayKind := "select"
-		if isFallback {
-			displayKind = "fallback"
-		} else if kind == "urltest" {
-			displayKind = "url-test"
-		}
-		view := proxyGroupView{Tag: groupTag, Name: name, Kind: displayKind, MemberTags: members}
-		for _, member := range members {
-			view.Members = append(view.Members, result.RouteLabels[member])
-		}
-		result.Groups = append(result.Groups, view)
-		if isFallback && len(members) > 1 {
-			fallback.Members = members
-			result.Fallbacks = append(result.Fallbacks, fallback)
-		}
-		added[groupTag] = true
-		outbounds = append(outbounds, settings)
-	}
-	selectedIsHTTP := strings.EqualFold(selectedType, "http")
-	strategy := s.DNSStrategy
-	if strategy == "" || selectedIsHTTP || s.Capture == "tun" {
-		if strategy != "prefer_ipv6" || selectedIsHTTP {
-			strategy = "ipv4_only"
-		}
-	}
-	dns := object{
-		"servers":  []object{secureDirectDNSServer(s.SecureDNS, "dns-direct")},
-		"final":    "dns-direct",
-		"strategy": strategy,
-	}
-	defaultResolver := "dns-direct"
-	resolveWithRules := false
-	if s.Mode == "rules" {
-		var primaryDNS string
-		dns, primaryDNS, resolveWithRules = compileDNS(general, hostLines, &result, strategy)
-		if selectedIsHTTP || (s.Capture == "tun" && dns["strategy"] != "prefer_ipv6") {
-			dns["strategy"] = "ipv4_only"
-		}
-		if s.Capture == "tun" || (s.SecureDNS != "udp" && general["dns-server"] == "") {
-			// Replace unencrypted OS "local" resolver with encrypted IP-based DoH/DoT
-			// to prevent TUN loops and ISP UDP:53 DNS leaks in both TUN and System Proxy modes.
-			if servers, ok := dns["servers"].([]object); ok {
-				for i := range servers {
-					if servers[i]["tag"] == "local" && servers[i]["type"] == "local" {
-						servers[i] = secureDirectDNSServer(s.SecureDNS, "local")
-					}
-				}
-			}
-		}
-		if primaryDNS != "" && primaryDNS != "local" {
-			defaultResolver = primaryDNS
+	if !slices.Contains(proxyMembers, selected) {
+		if len(proxyMembers) > 0 {
+			selected = proxyMembers[0]
 		} else {
-			defaultResolver = "local"
-		}
-		if strings.EqualFold(general["dns-direct-system"], "false") && primaryDNS != "" {
-			outbounds[0]["domain_resolver"] = primaryDNS
+			selected = ""
 		}
 	}
-	if (s.Mode == "proxy" || (s.Mode == "rules" && selected != "")) && selected != "" {
-		servers, _ := dns["servers"].([]object)
-		hasRemote := false
-		for _, srv := range servers {
-			if srv["tag"] == "dns-remote" {
-				hasRemote = true
-				break
+
+	selectedIsHTTP := false
+	for _, p := range s.Profiles {
+		if "node-"+p.ID == selected {
+			t := strings.ToLower(fmt.Sprint(p.Outbound["type"]))
+			if t == "http" || t == "https" {
+				selectedIsHTTP = true
 			}
+			break
 		}
-		if !hasRemote {
-			servers = append(servers, secureRemoteDNSServer(s.SecureDNS, "dns-remote"))
-		}
-		if s.Mode == "proxy" {
-			servers = []object{
-				secureRemoteDNSServer(s.SecureDNS, "dns-remote"),
-				secureDirectDNSServer(s.SecureDNS, "dns-direct"),
-			}
-			dns["final"] = "dns-remote"
-			defaultResolver = "dns-direct"
-		} else if selectedIsHTTP || !resolveWithRules || general["dns-server"] == "" || strings.EqualFold(strings.TrimSpace(general["dns-server"]), "system") {
-			dns["final"] = "dns-remote"
-			// Strip direct UDP evaluate catch-all rules so proxied DNS goes through encrypted dns-remote.
-			if existing, ok := dns["rules"].([]object); ok {
-				var kept []object
-				for _, r := range existing {
-					if r["action"] == "evaluate" || r["action"] == "respond" {
-						continue
-					}
-					kept = append(kept, r)
-				}
-				if len(kept) > 0 {
-					dns["rules"] = kept
-				} else {
-					delete(dns, "rules")
-				}
-			}
-			defaultResolver = "dns-direct"
-			hasDirect := false
-			for _, srv := range servers {
-				if srv["tag"] == "dns-direct" {
-					hasDirect = true
-					break
-				}
-			}
-			if !hasDirect {
-				servers = append(servers, secureDirectDNSServer(s.SecureDNS, "dns-direct"))
-			}
-		}
-		dns["servers"] = servers
 	}
-	inbounds := []object{{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": port}}
-	route := object{"auto_detect_interface": s.Capture == "tun", "default_domain_resolver": defaultResolver, "final": "direct"}
-	rules := []object{
-		{"action": "sniff", "sniffer": []string{"http", "tls", "dns", "quic"}, "timeout": "200ms"},
-		{"protocol": "dns", "action": "hijack-dns"},
+
+	proxyOutbound := object{"type": "selector", "tag": "proxy", "outbounds": []string{"direct"}}
+	if len(proxyMembers) > 0 {
+		proxyOutbound["outbounds"] = proxyMembers
+		proxyOutbound["default"] = selected
 	}
+	outbounds = append(outbounds, proxyOutbound)
+
+	// Compile DNS (Secure DNS DoH/DoT by default)
+	dnsStrategy := s.DNSStrategy
+	if dnsStrategy == "" || (selectedIsHTTP && s.Capture == "tun") {
+		dnsStrategy = "ipv4_only"
+	}
+	dnsServers := []object{
+		secureDirectDNSServer(s.SecureDNS, "dns-direct"),
+	}
+	dnsRules := []object{}
+	dnsFinal := "dns-direct"
+
+	if selected != "" {
+		dnsServers = append(dnsServers, secureRemoteDNSServer(s.SecureDNS, "dns-remote"))
+		dnsFinal = "dns-remote"
+	}
+
+	// Build route rules from JSON routingState
+	routing := s.Routing
+	ensureRouting(&routing)
+
+	var rules []object
+	setsMap := map[string]object{}
+	var directDomains, directSuffixes, directKeywords []string
+
+	rules = append(rules, object{"action": "sniff"})
+	rules = append(rules, object{"protocol": "dns", "action": "hijack-dns"})
+
 	if s.Capture == "tun" {
 		rules = append(rules, object{
 			"type":     "logical",
 			"mode":     "and",
-			"action":   "route",
 			"outbound": "direct",
 			"rules": []object{
-				{"inbound": []string{"tun-in"}},
 				{"ip_is_private": true},
 				{"ip_cidr": []string{"198.18.0.0/15", "2001:2::/48"}, "invert": true},
 			},
 		})
 	}
-	if dns["strategy"] == "ipv4_only" {
+	if dnsStrategy == "ipv4_only" {
 		rules = append(rules, object{"ip_version": 6, "action": "reject"})
 	}
 	if selected != "" {
@@ -423,11 +121,125 @@ func compile(s state, port, apiPort int, secret string) compiled {
 			rules = append(rules, object{"network": "udp", "action": "reject"})
 		}
 	}
-	if s.Capture == "tun" {
-		addresses := []string{"172.31.252.1/30"}
-		if dns["strategy"] != "ipv4_only" && !(general["ipv6"] == "false" && s.Mode == "rules") {
-			addresses = append(addresses, "fdcb:672e:9ad1::1/126")
+
+	routeFinal := "proxy"
+	if selected == "" {
+		routeFinal = "direct"
+	}
+
+	if s.Mode == "rules" {
+		if routing.DefaultPolicy == "DIRECT" {
+			routeFinal = "direct"
 		}
+		var userRules []object
+		for _, g := range routing.Groups {
+			if !g.Enabled || len(g.Rules) == 0 {
+				continue
+			}
+			polUpper := strings.ToUpper(strings.TrimSpace(g.Policy))
+			target, ok := tags[polUpper]
+			if !ok {
+				result.Warnings = append(result.Warnings, fmt.Sprintf("Группа «%s» ссылается на удалённый сервер «%s» — используется основной VPN", g.Name, g.Policy))
+				target = "proxy"
+			}
+			if target == "proxy" && selected == "" {
+				target = "direct"
+			}
+			for _, entry := range g.Rules {
+				kind := strings.ToUpper(strings.TrimSpace(entry.Kind))
+				val := strings.TrimSpace(entry.Value)
+				if kind == "" || val == "" {
+					continue
+				}
+				var match object
+				switch kind {
+				case "GEOSITE":
+					code := strings.ToLower(val)
+					match = listRule("geosite", code, code, "binary", "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-"+code+".srs", setsMap)
+				case "GEOIP":
+					code := strings.ToLower(val)
+					if code == "private" || code == "lan" {
+						match = object{"ip_is_private": true}
+					} else {
+						match = listRule("geoip", code, code, "binary", "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-"+code+".srs", setsMap)
+					}
+				case "IP-ASN":
+					asn, err := parseASNValue(val)
+					if err != nil {
+						result.RouteIssues = append(result.RouteIssues, "Некорректный ASN: "+val)
+						continue
+					}
+					match = listRule("asn", strconv.Itoa(asn), strconv.Itoa(asn), "source", "https://stat.ripe.net/data/announced-prefixes/data.json?resource=AS"+strconv.Itoa(asn), setsMap)
+				default:
+					var err error
+					match, err = ruleMatch(kind, val)
+					if err != nil {
+						result.RouteIssues = append(result.RouteIssues, err.Error())
+						continue
+					}
+				}
+				if target == "reject" {
+					match["action"] = "reject"
+				} else {
+					match["action"] = "route"
+					match["outbound"] = target
+				}
+				userRules = append(userRules, match)
+
+				if target == "direct" {
+					switch kind {
+					case "DOMAIN":
+						directDomains = append(directDomains, val)
+					case "DOMAIN-SUFFIX":
+						directSuffixes = append(directSuffixes, strings.TrimPrefix(val, "."))
+					case "DOMAIN-KEYWORD":
+						directKeywords = append(directKeywords, val)
+					}
+				}
+			}
+		}
+		rules = append(rules, compactRules(userRules)...)
+	}
+
+	if selected != "" && (len(directDomains) > 0 || len(directSuffixes) > 0 || len(directKeywords) > 0) {
+		r := object{"action": "route", "server": "dns-direct"}
+		if len(directDomains) > 0 {
+			r["domain"] = directDomains
+		}
+		if len(directSuffixes) > 0 {
+			r["domain_suffix"] = directSuffixes
+		}
+		if len(directKeywords) > 0 {
+			r["domain_keyword"] = directKeywords
+		}
+		dnsRules = append(dnsRules, r)
+	}
+	if s.Mode == "rules" && routeFinal == "direct" && selected != "" {
+		// In split/whitelist mode (default DIRECT), resolve non-matching domains via dns-direct
+		dnsFinal = "dns-direct"
+	}
+
+	dns := object{
+		"servers":  dnsServers,
+		"rules":    dnsRules,
+		"final":    dnsFinal,
+		"strategy": dnsStrategy,
+	}
+
+	var sets []object
+	for _, set := range setsMap {
+		sets = append(sets, set)
+	}
+	slices.SortFunc(sets, func(a, b object) int {
+		return strings.Compare(fmt.Sprint(a["tag"]), fmt.Sprint(b["tag"]))
+	})
+	result.Sets = sets
+
+	inbounds := []object{
+		{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": port},
+	}
+
+	if s.Capture == "tun" {
 		stack := s.TUNStack
 		if !contains([]string{"mixed", "system", "gvisor"}, stack) {
 			stack = "mixed"
@@ -459,8 +271,6 @@ func compile(s state, port, apiPort int, secret string) compiled {
 				}
 				continue
 			}
-			// Dynamically exclude resolved IPv4 addresses of domain-based active proxy server
-			// so traffic to the proxy itself never loops into TUN. Skip network DNS during preview.
 			if "node-"+p.ID == selected && secret != "preview" {
 				resolveCtx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
 				addrs, err := net.DefaultResolver.LookupNetIP(resolveCtx, "ip4", host)
@@ -474,157 +284,100 @@ func compile(s state, port, apiPort int, secret string) compiled {
 				}
 			}
 		}
-		if exclusions := general["tun-excluded-routes"]; exclusions != "" && s.Mode == "rules" {
-			for _, value := range splitOptions(exclusions) {
-				match, err := ruleMatch("IP-CIDR", value)
-				if err != nil {
-					result.RouteIssues = append(result.RouteIssues, "Некорректный адрес tun-excluded-routes")
-					continue
-				}
-				for _, r := range match["ip_cidr"].([]string) {
-					addExclude(r)
-				}
-			}
+		tunAddr := []string{"172.31.252.1/30"}
+		if dnsStrategy != "ipv4_only" {
+			tunAddr = append(tunAddr, "fdcb:672e:9ad1::1/126")
 		}
 		tun := object{
 			"type":                  "tun",
 			"tag":                   "tun-in",
-			"address":               addresses,
+			"address":               tunAddr,
 			"mtu":                   mtu,
 			"auto_route":            true,
-			"strict_route":          true,
+			"strict_route":          false,
 			"stack":                 stack,
 			"route_exclude_address": excludeRoutes,
 		}
 		inbounds = append(inbounds, tun)
 	}
-	if s.Mode == "proxy" || s.Mode == "rules" && selected != "" {
-		route["final"] = "proxy"
-	}
+
 	if s.Mode == "proxy" && selected == "" {
-		result.RouteIssues = append(result.RouteIssues, "Выберите сервер для режима «Прокси»")
+		result.RouteIssues = append(result.RouteIssues, "Добавьте хотя бы один сервер")
 	}
-	if s.Mode == "rules" {
-		result.RouteIssues = append(result.RouteIssues, groupIssues...)
-		if skip := general["skip-proxy"]; skip != "" {
-			for _, value := range splitOptions(skip) {
-				var match object
-				switch {
-				case strings.EqualFold(value, "localhost"):
-					match = object{"domain": []string{"localhost"}}
-				case strings.HasPrefix(value, "*."):
-					match = object{"domain_suffix": []string{strings.TrimPrefix(value, "*")}}
-				case net.ParseIP(value) != nil || strings.Contains(value, "/"):
-					match, _ = ruleMatch("IP-CIDR", value)
-				case !strings.Contains(value, "*"):
-					match, _ = ruleMatch("DOMAIN", value)
-				}
-				if match == nil {
-					result.RouteIssues = append(result.RouteIssues, "Неподдерживаемое исключение skip-proxy")
-					continue
-				}
-				match["action"], match["outbound"] = "route", "direct"
-				rules = append(rules, match)
-			}
-		}
-		remoteNames := strings.EqualFold(general["use-local-host-item-for-proxy"], "false")
-		dnsStrategy, _ := dns["strategy"].(string)
-		configRules, sets, issues, ruleWarnings := compileRules(routeLines, policy, &result.HTTP, remoteNames, resolveWithRules, dnsStrategy)
-		if dns["final"] == "dns-remote" {
-			var directDomains, directSuffixes, directKeywords []string
-			for _, r := range configRules {
-				if r["action"] != "route" || r["outbound"] != "direct" {
-					continue
-				}
-				if v, ok := r["domain"].([]string); ok {
-					directDomains = append(directDomains, v...)
-				}
-				if v, ok := r["domain_suffix"].([]string); ok {
-					directSuffixes = append(directSuffixes, v...)
-				}
-				if v, ok := r["domain_keyword"].([]string); ok {
-					directKeywords = append(directKeywords, v...)
-				}
-			}
-			directTarget := defaultResolver
-			if directTarget == "" {
-				directTarget = "dns-direct"
-			}
-			var extraDNS []object
-			if len(directDomains) > 0 {
-				extraDNS = append(extraDNS, object{"domain": directDomains, "action": "route", "server": directTarget})
-			}
-			if len(directSuffixes) > 0 {
-				extraDNS = append(extraDNS, object{"domain_suffix": directSuffixes, "action": "route", "server": directTarget})
-			}
-			if len(directKeywords) > 0 {
-				extraDNS = append(extraDNS, object{"domain_keyword": directKeywords, "action": "route", "server": directTarget})
-			}
-			if len(extraDNS) > 0 {
-				existing, _ := dns["rules"].([]object)
-				dns["rules"] = append(existing, extraDNS...)
-			}
-		}
-		if s.Capture == "tun" && remoteNames {
-			useRemoteTUNNames(dns, configRules, !strings.EqualFold(general["ipv6"], "false"))
-		}
-		rules = append(rules, configRules...)
-		result.Sets = sets
-		result.RouteIssues = append(result.RouteIssues, issues...)
-		result.Warnings = append(result.Warnings, ruleWarnings...)
-	}
-	if !s.DisableHTTPProxy && s.Mode == "rules" {
-		for _, line := range rewriteLines {
-			if err := result.HTTP.addRewrite(line.Text); err != nil {
-				result.RouteIssues = append(result.RouteIssues, fmt.Sprintf("URL Rewrite, строка %d: %s", line.Number, err))
-			}
-		}
-	}
-	if s.DisableHTTPProxy {
-		result.HTTP = httpRules{}
-	}
-	if result.HTTP.enabled() {
-		result.Warnings = append(result.Warnings,
-			"Правила для заголовков и URL применяются к открытому HTTP через локальный прокси.")
-	}
-	if s.Mode != "rules" {
-		nonWG := 0
-		for _, p := range s.Profiles {
-			if p.Outbound["type"] != "wireguard" {
-				nonWG++
-			}
-		}
-		outbounds = outbounds[:1+nonWG]
-		if selected != "" && s.Mode == "proxy" {
-			proxyMembers := allProfileTags
-			if slices.Contains(proxyMembers, selected) {
-				outbounds = append(outbounds, object{"type": "selector", "tag": "proxy", "outbounds": proxyMembers, "default": selected})
-			}
-			if route["final"] == "proxy" && outbounds[len(outbounds)-1]["tag"] != "proxy" {
-				result.RouteIssues = append(result.RouteIssues, "Выберите сервер на главной")
-			}
-		}
+
+	route := object{
+		"auto_detect_interface":   s.Capture == "tun",
+		"default_domain_resolver": "dns-direct",
+		"rules":                   rules,
+		"final":                   routeFinal,
 	}
 	if s.Capture == "tun" && rulesUseProcess(rules) {
 		route["find_process"] = true
 	}
-	route["rules"] = rules
+	if len(sets) > 0 {
+		route["rule_set"] = sets
+	}
+
 	logLevel := "warn"
 	if s.DebugLog {
 		logLevel = "debug"
 	}
-	result.Config = object{
-		"log":          object{"level": logLevel, "timestamp": true},
-		"dns":          dns,
-		"inbounds":     inbounds,
-		"outbounds":    outbounds,
-		"route":        route,
-		"experimental": object{"clash_api": object{"external_controller": fmt.Sprintf("127.0.0.1:%d", apiPort), "secret": secret}},
+	config := object{
+		"log":       object{"level": logLevel, "timestamp": true},
+		"dns":       dns,
+		"inbounds":  inbounds,
+		"outbounds": outbounds,
+		"route":     route,
+		"experimental": object{
+			"clash_api": object{
+				"external_controller": loopback(apiPort),
+				"secret":              secret,
+			},
+		},
 	}
 	if len(endpoints) > 0 {
-		result.Config["endpoints"] = endpoints
+		config["endpoints"] = endpoints
 	}
+	result.Config = config
 	return result
 }
 
+func secureDirectDNSServer(preset, tag string) object {
+	switch preset {
+	case "cloudflare-doh":
+		return object{"type": "https", "tag": tag, "server": "1.1.1.1", "server_port": 443, "path": "/dns-query"}
+	case "google-doh":
+		return object{"type": "https", "tag": tag, "server": "8.8.8.8", "server_port": 443, "path": "/dns-query"}
+	case "quad9-doh":
+		return object{"type": "https", "tag": tag, "server": "9.9.9.9", "server_port": 443, "path": "/dns-query"}
+	case "adguard-doh":
+		return object{"type": "https", "tag": tag, "server": "94.140.14.14", "server_port": 443, "path": "/dns-query"}
+	case "cloudflare-dot":
+		return object{"type": "tls", "tag": tag, "server": "1.1.1.1", "server_port": 853}
+	case "google-dot":
+		return object{"type": "tls", "tag": tag, "server": "8.8.8.8", "server_port": 853}
+	case "udp":
+		return object{"type": "udp", "tag": tag, "server": "77.88.8.8", "server_port": 53}
+	default:
+		return object{"type": "udp", "tag": tag, "server": "77.88.8.8", "server_port": 53}
+	}
+}
 
+func secureRemoteDNSServer(preset, tag string) object {
+	switch preset {
+	case "google-doh":
+		return object{"type": "https", "tag": tag, "server": "8.8.8.8", "server_port": 443, "path": "/dns-query", "detour": "proxy"}
+	case "quad9-doh":
+		return object{"type": "https", "tag": tag, "server": "9.9.9.9", "server_port": 443, "path": "/dns-query", "detour": "proxy"}
+	case "adguard-doh":
+		return object{"type": "https", "tag": tag, "server": "94.140.14.14", "server_port": 443, "path": "/dns-query", "detour": "proxy"}
+	case "cloudflare-dot":
+		return object{"type": "tls", "tag": tag, "server": "1.1.1.1", "server_port": 853, "detour": "proxy"}
+	case "google-dot":
+		return object{"type": "tls", "tag": tag, "server": "8.8.8.8", "server_port": 853, "detour": "proxy"}
+	case "udp":
+		return object{"type": "udp", "tag": tag, "server": "1.1.1.1", "server_port": 53, "detour": "proxy"}
+	default:
+		return object{"type": "https", "tag": tag, "server": "1.1.1.1", "server_port": 443, "path": "/dns-query", "detour": "proxy"}
+	}
+}

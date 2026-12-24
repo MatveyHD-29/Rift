@@ -88,14 +88,11 @@ internal fun SettingsScreen(
     repository: AppRepository,
     onImportFull: () -> Unit,
     onExportFull: () -> Unit,
-    onImportConf: () -> Unit,
-    onExportConf: () -> Unit,
     onChangeLauncherIcon: (String) -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var showRawConf by remember { mutableStateOf(false) }
     var updating by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf(-1) }
     val reducedMotion = RiftGlobeConfig.isReducedMotion(context)
@@ -312,29 +309,7 @@ internal fun SettingsScreen(
             }
         }
 
-        // Accordion 2: Конфигурация
-        item {
-            AccordionCard(
-                key = "config",
-                title = "Конфигурация",
-                subtitle = state.confName.ifBlank { "main.conf" },
-                icon = { tint -> RiftConfigsIcon(tint = tint, size = 17.dp) }
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillBtn(p, "Импорт .conf", primary = true, modifier = Modifier.weight(1f), onClick = onImportConf)
-                    PillBtn(p, "Экспорт .conf", primary = false, modifier = Modifier.weight(1f), onClick = onExportConf)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillBtn(p, "Редактировать", primary = false, modifier = Modifier.weight(1f)) { showRawConf = true }
-                    PillBtn(p, "Очистить", primary = false, modifier = Modifier.weight(1f)) {
-                        repository.update { it.copy(confText = ConfManager.DEFAULT_CONF) }
-                        onNotify("Правила очищены")
-                    }
-                }
-            }
-        }
-
-        // Accordion 3: Сеть и TUN
+        // Accordion 2: Сеть и TUN
         item {
             val netSub = "${if (state.mode == "proxy") "Всё через VPN" else "Системный VPN (TUN)"} · ${state.pingMode.uppercase()}"
             AccordionCard(
@@ -441,33 +416,6 @@ internal fun SettingsScreen(
                     PillBtn(p, "Полный экспорт", primary = false, modifier = Modifier.weight(1f), onClick = onExportFull)
                 }
             }
-        }
-    }
-
-    if (showRawConf) {
-        var text by remember(state.confText) { mutableStateOf(state.confText) }
-        RpDialog(
-            p = p,
-            title = state.confName,
-            onDismiss = { showRawConf = false },
-            confirmButton = {
-                PillBtn(p, "Сохранить", primary = true) {
-                    repository.update { it.copy(confText = text) }
-                    showRawConf = false
-                    onNotify("Конфигурация сохранена")
-                }
-            }
-        ) {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                minLines = 10,
-                maxLines = 14,
-                colors = rpFieldColors(p),
-                shape = RoundedCornerShape(14.dp),
-                textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
-                modifier = Modifier.fillMaxWidth()
-            )
         }
     }
 }

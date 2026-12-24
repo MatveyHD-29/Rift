@@ -1,0 +1,518 @@
+package com.rift.android.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+object SingBoxCompiler {
+
+    fun defaultGroups(): List<RuleGroup> = listOf(
+        RuleGroup(
+            id = "ru-direct",
+            name = "Локальные и РФ",
+            policy = "DIRECT",
+            enabled = true,
+            icon = "globe",
+            rules = listOf(
+                RuleEntry("GEOSITE", "category-ru", "DIRECT"),
+                RuleEntry("GEOIP", "RU", "DIRECT")
+            )
+        )
+    )
+
+    fun autoIconForName(name: String): String {
+        val low = name.lowercase()
+        return when {
+            "gemini" in low -> "gemini"
+            "google" in low -> "google"
+            "youtube" in low || "youtu" in low -> "youtube"
+            "telegram" in low -> "telegram"
+            "discord" in low -> "discord"
+            "tiktok" in low || "instagram" in low || "social" in low -> "social"
+            "game" in low || "steam" in low || "игр" in low -> "game"
+            "bank" in low || "банк" in low -> "bank"
+            "ad" in low || "block" in low || "рекл" in low -> "shield"
+            "ru" in low || "рф" in low || "росс" in low -> "globe"
+            else -> "globe"
+        }
+    }
+
+    private fun dedupeEntries(entries: List<RuleEntry>, policy: String): List<RuleEntry> {
+        val seen = linkedSetOf<String>()
+        val out = mutableListOf<RuleEntry>()
+        for (e in entries) {
+            val k = e.kind.trim().uppercase()
+            val v = e.value.trim()
+            if (k.isEmpty() || v.isEmpty()) continue
+            val key = "$k\u0000${v.lowercase()}"
+            if (seen.add(key)) {
+                out.add(RuleEntry(k, v, policy, e.extra.trim()))
+            }
+        }
+        return out
+    }
+
+    fun saveGroup(routing: RoutingState, originalName: String, group: RuleGroup): RoutingState {
+        val cleanName = group.name.trim()
+        if (cleanName.isEmpty()) return routing
+        val pol = group.policy.trim().ifEmpty { "PROXY" }
+        val clean = group.copy(
+            name = cleanName,
+            policy = pol,
+            icon = group.icon.trim().ifEmpty { autoIconForName(cleanName) },
+            rules = dedupeEntries(group.rules, pol)
+        )
+        val target = originalName.trim().ifEmpty { cleanName }
+        val idx = routing.groups.indexOfFirst { it.name.equals(target, ignoreCase = true) }
+        val next = routing.groups.toMutableList()
+        if (idx >= 0) {
+            next[idx] = clean.copy(id = next[idx].id)
+        } else {
+            next.add(clean)
+        }
+        return routing.copy(groups = next)
+    }
+
+    fun toggleGroup(routing: RoutingState, name: String, enabled: Boolean): RoutingState {
+        return routing.copy(
+            groups = routing.groups.map { g ->
+                if (g.name.equals(name, ignoreCase = true)) g.copy(enabled = enabled) else g
+            }
+        )
+    }
+
+    fun deleteGroup(routing: RoutingState, name: String): RoutingState {
+        return routing.copy(
+            groups = routing.groups.filterNot { it.name.equals(name, ignoreCase = true) }
+        )
+    }
+
+    fun addRulesToGroup(
+        routing: RoutingState,
+        groupName: String,
+        policy: String,
+        icon: String,
+        entries: List<RuleEntry>
+    ): RoutingState {
+        val cleanName = groupName.trim()
+        if (cleanName.isEmpty() || entries.isEmpty()) return routing
+        val idx = routing.groups.indexOfFirst { it.name.equals(cleanName, ignoreCase = true) }
+        val next = routing.groups.toMutableList()
+        if (idx >= 0) {
+            val g = next[idx]
+            next[idx] = g.copy(rules = dedupeEntries(g.rules + entries, g.policy))
+        } else {
+            val pol = policy.trim().ifEmpty { "PROXY" }
+            next.add(
+                RuleGroup(
+                    name = cleanName,
+                    policy = pol,
+                    enabled = true,
+                    icon = icon.ifBlank { autoIconForName(cleanName) },
+                    rules = dedupeEntries(entries, pol)
+                )
+            )
+        }
+        return routing.copy(groups = next)
+    }
+
+    /**
+     * Converts a legacy 2.5.8 / Shadowrocket .conf string into JSON RoutingState
+     * exclusively during backup migration.
+     */
+    fun parseLegacyConfToRouting(text: String): RoutingState {
+        var defaultPolicy = "PROXY"
+        val groups = mutableListOf<RuleGroup>()
+        val implicit = linkedMapOf<String, MutableList<RuleEntry>>()
+        var inRule = false
+        var curName = ""
+        var curPolicy = "PROXY"
+        var curEnabled = true
+        var curIcon = "globe"
+        var curRules: MutableList<RuleEntry>? = null
+
+        fun flushCur() {
+            val rules = curRules ?: return
+            if (curName.isNotEmpty()) {
+                groups.add(
+                    RuleGroup(
+                        name = curName,
+                        policy = curPolicy,
+                        enabled = curEnabled,
+                        icon = curIcon,
+                        rules = dedupeEntries(rules, curPolicy)
+                    )
+                )
+            }
+            curRules = null
+            curName = ""
+        }
+
+        for (raw in text.replace("\r\n", "\n").lines()) {
+            val line = raw.trim().removePrefix("\uFEFF")
+            if (line.isEmpty()) continue
+            if (line.startsWith("[") && line.endsWith("]")) {
+                flushCur()
+                inRule = line.equals("[Rule]", ignoreCase = true)
+                continue
+            }
+            if (!inRule) continue
+            if (line.startsWith("# @group ")) {
+                flushCur()
+                curName = ""
+                curPolicy = "PROXY"
+                curEnabled = true
+                curIcon = ""
+                for (part in line.removePrefix("# @group ").split("|")) {
+                    val kv = part.trim().split("=", limit = 2)
+                    if (kv.size == 2) {
+                        when (kv[0].trim().lowercase()) {
+                            "name" -> curName = kv[1].trim()
+                            "policy" -> curPolicy = kv[1].trim()
+                            "enabled" -> curEnabled = kv[1].trim() != "false"
+                            "icon" -> curIcon = kv[1].trim()
+                        }
+                    }
+                }
+                if (curIcon.isEmpty()) curIcon = autoIconForName(curName)
+                curRules = mutableListOf()
+                continue
+            }
+            if (line.startsWith("# @endgroup")) {
+                flushCur()
+                continue
+            }
+            if (line.startsWith("#") || line.startsWith(";") || line.startsWith("//")) {
+                if (curRules != null) {
+                    val parts = line.removePrefix("#").trim().split(",").map { it.trim() }
+                    if (parts.size >= 3) {
+                        val k = parts[0].uppercase()
+                        if (k != "FINAL" && k != "MATCH" && parts[1].isNotEmpty()) {
+                            curRules!!.add(RuleEntry(k, parts[1], curPolicy))
+                        }
+                    }
+                }
+                continue
+            }
+            val parts = line.split(",").map { it.trim() }
+            val k = parts[0].uppercase()
+            if ((k == "FINAL" || k == "MATCH") && parts.size >= 2) {
+                defaultPolicy = if (parts[1].equals("DIRECT", ignoreCase = true)) "DIRECT" else "PROXY"
+                continue
+            }
+            if (parts.size < 3 || parts[1].isEmpty() || parts[2].isEmpty()) continue
+            if (curRules != null) {
+                curRules!!.add(RuleEntry(k, parts[1], curPolicy))
+            } else {
+                val pol = parts[2]
+                implicit.getOrPut(pol) { mutableListOf() }.add(RuleEntry(k, parts[1], pol))
+            }
+        }
+        flushCur()
+        for ((pol, entries) in implicit) {
+            val label = when (pol.uppercase()) {
+                "DIRECT" -> "Напрямую"
+                "PROXY" -> "Через VPN"
+                "REJECT", "REJECT-DROP" -> "Блокировка"
+                else -> pol
+            }
+            groups.add(RuleGroup(name = label, policy = pol, enabled = true, icon = autoIconForName(label), rules = dedupeEntries(entries, pol)))
+        }
+        return if (groups.isEmpty()) RoutingState(defaultPolicy = defaultPolicy) else RoutingState(defaultPolicy = defaultPolicy, groups = groups)
+    }
+
+    /**
+     * Compiles Rift AppState into a fast sing-box 1.14.9 JSON config.
+     */
+    fun compileSingBoxConfig(
+        state: AppState,
+        proxyPort: Int,
+        apiPort: Int,
+        apiSecret: String,
+        cacheDbPath: String
+    ): Pair<String, Map<String, String>> {
+        val routeLabels = mutableMapOf(
+            "direct" to "Напрямую",
+            "reject" to "Блокировка",
+            "proxy" to "Основной VPN"
+        )
+        val outbounds = JSONArray()
+        val endpoints = JSONArray()
+        outbounds.put(JSONObject().put("type", "direct").put("tag", "direct"))
+
+        val proxyTags = mutableListOf<String>()
+        val nameToTag = mutableMapOf<String, String>()
+        var activeNodeTag = ""
+        var activeIsHttp = false
+
+        for (p in state.profiles) {
+            val tag = "node-${p.id}"
+            val ob = runCatching { JSONObject(p.outboundJson) }.getOrNull() ?: continue
+            ob.put("tag", tag)
+            val type = ob.optString("type").lowercase()
+            if (type == "wireguard") {
+                val peer = JSONObject()
+                    .put("address", ob.optString("server"))
+                    .put("port", ob.optInt("server_port"))
+                    .put("public_key", ob.optString("peer_public_key"))
+                    .put("allowed_ips", JSONArray().put("0.0.0.0/0").put("::/0"))
+                if (ob.has("pre_shared_key")) peer.put("pre_shared_key", ob.optString("pre_shared_key"))
+                if (ob.has("reserved")) peer.put("reserved", ob.optJSONArray("reserved"))
+                val ep = JSONObject()
+                    .put("type", "wireguard")
+                    .put("tag", tag)
+                    .put("private_key", ob.optString("private_key"))
+                    .put("address", ob.optJSONArray("address") ?: JSONArray())
+                    .put("peers", JSONArray().put(peer))
+                if (ob.has("mtu")) ep.put("mtu", ob.optInt("mtu"))
+                endpoints.put(ep)
+            } else {
+                if (type in setOf("http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls", "naive")) {
+                    if (!ob.has("tcp_keep_alive")) ob.put("tcp_keep_alive", "30s")
+                    if (!ob.has("tcp_keep_alive_interval")) ob.put("tcp_keep_alive_interval", "15s")
+                    if (!ob.has("connect_timeout")) ob.put("connect_timeout", "10s")
+                }
+                outbounds.put(ob)
+            }
+            proxyTags.add(tag)
+            routeLabels[tag] = p.name
+            nameToTag[p.name.uppercase()] = tag
+            if (p.id == state.activeProfileId) {
+                activeNodeTag = tag
+                if (type == "http" || type == "https") activeIsHttp = true
+            }
+        }
+        if (activeNodeTag.isEmpty() && proxyTags.isNotEmpty()) {
+            activeNodeTag = proxyTags.first()
+            val firstType = state.profiles.firstOrNull()?.type?.lowercase()
+            if (firstType == "http" || firstType == "https") activeIsHttp = true
+        }
+
+        val selectorOutbounds = JSONArray()
+        if (proxyTags.isEmpty()) selectorOutbounds.put("direct")
+        else proxyTags.forEach { selectorOutbounds.put(it) }
+        val selector = JSONObject()
+            .put("type", "selector")
+            .put("tag", "proxy")
+            .put("outbounds", selectorOutbounds)
+        if (activeNodeTag.isNotEmpty()) selector.put("default", activeNodeTag)
+        outbounds.put(selector)
+
+        val useRemoteDns = activeNodeTag.isNotEmpty()
+        val dnsServers = JSONArray()
+            .put(buildDirectDnsServer(state.secureDns, "dns-direct"))
+        if (useRemoteDns) {
+            dnsServers.put(buildRemoteDnsServer(state.secureDns, "dns-remote"))
+        }
+
+        val ruleSets = linkedMapOf<String, JSONObject>()
+        val rawRules = mutableListOf<JSONObject>()
+        rawRules.add(JSONObject().put("action", "sniff"))
+        rawRules.add(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
+        rawRules.add(JSONObject().put("ip_is_private", true).put("action", "route").put("outbound", "direct"))
+        rawRules.add(JSONObject().put("ip_version", 6).put("action", "reject"))
+        if (activeNodeTag.isNotEmpty()) {
+            rawRules.add(JSONObject().put("network", "udp").put("port", 443).put("action", "reject"))
+            rawRules.add(JSONObject().put("protocol", "quic").put("action", "reject"))
+            if (activeIsHttp) {
+                rawRules.add(JSONObject().put("network", "udp").put("action", "reject"))
+            }
+        }
+
+        var finalOutbound = if (activeNodeTag.isNotEmpty()) "proxy" else "direct"
+        val directDomains = mutableListOf<String>()
+        val directSuffixes = mutableListOf<String>()
+        val directKeywords = mutableListOf<String>()
+
+        if (state.mode == "rules") {
+            if (state.routing.defaultPolicy.equals("DIRECT", ignoreCase = true)) {
+                finalOutbound = "direct"
+            }
+            for (g in state.routing.groups) {
+                if (!g.enabled) continue
+                val pol = g.policy.uppercase()
+                val target = when (pol) {
+                    "DIRECT" -> "direct"
+                    "REJECT", "REJECT-DROP" -> "reject"
+                    "PROXY" -> if (activeNodeTag.isNotEmpty()) "proxy" else "direct"
+                    else -> nameToTag[pol] ?: if (activeNodeTag.isNotEmpty()) "proxy" else "direct"
+                }
+                for (entry in g.rules) {
+                    val obj = buildSingBoxRule(entry, target, ruleSets) ?: continue
+                    rawRules.add(obj)
+                    if (target == "direct") {
+                        when (entry.kind.uppercase()) {
+                            "DOMAIN" -> directDomains.add(entry.value)
+                            "DOMAIN-SUFFIX" -> directSuffixes.add(entry.value.removePrefix("."))
+                            "DOMAIN-KEYWORD" -> directKeywords.add(entry.value)
+                        }
+                    }
+                }
+            }
+        }
+
+        val dnsRules = JSONArray()
+        if (useRemoteDns && (directDomains.isNotEmpty() || directSuffixes.isNotEmpty() || directKeywords.isNotEmpty())) {
+            val dr = JSONObject().put("action", "route").put("server", "dns-direct")
+            if (directDomains.isNotEmpty()) dr.put("domain", JSONArray(directDomains))
+            if (directSuffixes.isNotEmpty()) dr.put("domain_suffix", JSONArray(directSuffixes))
+            if (directKeywords.isNotEmpty()) dr.put("domain_keyword", JSONArray(directKeywords))
+            dnsRules.put(dr)
+        }
+        val dnsFinal = when {
+            !useRemoteDns -> "dns-direct"
+            state.mode == "rules" && finalOutbound == "direct" -> "dns-direct"
+            else -> "dns-remote"
+        }
+
+        val dns = JSONObject()
+            .put("servers", dnsServers)
+            .put("rules", dnsRules)
+            .put("final", dnsFinal)
+            .put("strategy", "ipv4_only")
+
+        val compacted = compactRules(rawRules)
+        val route = JSONObject()
+            .put("auto_detect_interface", false)
+            .put("default_domain_resolver", "dns-direct")
+            .put("rules", JSONArray(compacted))
+            .put("final", finalOutbound)
+
+        if (ruleSets.isNotEmpty()) {
+            val setsArr = JSONArray()
+            ruleSets.values.forEach { setsArr.put(it) }
+            route.put("rule_set", setsArr)
+        }
+
+        val inbounds = JSONArray().put(
+            JSONObject()
+                .put("type", "mixed")
+                .put("tag", "mixed-in")
+                .put("listen", "127.0.0.1")
+                .put("listen_port", proxyPort)
+        )
+
+        val experimental = JSONObject()
+            .put("cache_file", JSONObject().put("enabled", true).put("path", cacheDbPath))
+            .put("clash_api", JSONObject().put("external_controller", "127.0.0.1:$apiPort").put("secret", apiSecret))
+
+        val root = JSONObject()
+            .put("log", JSONObject().put("level", "warn").put("timestamp", true))
+            .put("dns", dns)
+            .put("inbounds", inbounds)
+            .put("outbounds", outbounds)
+            .put("route", route)
+            .put("experimental", experimental)
+        if (endpoints.length() > 0) root.put("endpoints", endpoints)
+
+        return root.toString(2) to routeLabels
+    }
+
+    private fun buildDirectDnsServer(preset: String, tag: String): JSONObject = when (preset) {
+        "cloudflare-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "1.1.1.1").put("server_port", 443).put("path", "/dns-query")
+        "google-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "8.8.8.8").put("server_port", 443).put("path", "/dns-query")
+        "quad9-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "9.9.9.9").put("server_port", 443).put("path", "/dns-query")
+        "adguard-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "94.140.14.14").put("server_port", 443).put("path", "/dns-query")
+        "cloudflare-dot" -> JSONObject().put("type", "tls").put("tag", tag).put("server", "1.1.1.1").put("server_port", 853)
+        "google-dot" -> JSONObject().put("type", "tls").put("tag", tag).put("server", "8.8.8.8").put("server_port", 853)
+        "udp" -> JSONObject().put("type", "udp").put("tag", tag).put("server", "77.88.8.8").put("server_port", 53)
+        else -> JSONObject().put("type", "udp").put("tag", tag).put("server", "77.88.8.8").put("server_port", 53)
+    }
+
+    private fun buildRemoteDnsServer(preset: String, tag: String): JSONObject = when (preset) {
+        "google-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "8.8.8.8").put("server_port", 443).put("path", "/dns-query").put("detour", "proxy")
+        "quad9-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "9.9.9.9").put("server_port", 443).put("path", "/dns-query").put("detour", "proxy")
+        "adguard-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "94.140.14.14").put("server_port", 443).put("path", "/dns-query").put("detour", "proxy")
+        "cloudflare-dot" -> JSONObject().put("type", "tls").put("tag", tag).put("server", "1.1.1.1").put("server_port", 853).put("detour", "proxy")
+        "google-dot" -> JSONObject().put("type", "tls").put("tag", tag).put("server", "8.8.8.8").put("server_port", 853).put("detour", "proxy")
+        "udp" -> JSONObject().put("type", "udp").put("tag", tag).put("server", "1.1.1.1").put("server_port", 53).put("detour", "proxy")
+        else -> JSONObject().put("type", "https").put("tag", tag).put("server", "1.1.1.1").put("server_port", 443).put("path", "/dns-query").put("detour", "proxy")
+    }
+
+    private fun buildSingBoxRule(entry: RuleEntry, target: String, sets: MutableMap<String, JSONObject>): JSONObject? {
+        val kind = entry.kind.uppercase()
+        val v = entry.value.trim()
+        if (v.isEmpty()) return null
+        val obj = JSONObject()
+        when (kind) {
+            "DOMAIN" -> obj.put("domain", JSONArray().put(v))
+            "DOMAIN-SUFFIX" -> obj.put("domain_suffix", JSONArray().put(v.removePrefix(".")))
+            "DOMAIN-KEYWORD" -> obj.put("domain_keyword", JSONArray().put(v))
+            "IP-CIDR", "IP-CIDR6" -> {
+                val cidr = if ("/" in v) v else if (":" in v) "$v/128" else "$v/32"
+                obj.put("ip_cidr", JSONArray().put(cidr))
+            }
+            "GEOIP" -> {
+                val code = v.lowercase()
+                if (code == "private" || code == "lan") {
+                    obj.put("ip_is_private", true)
+                } else {
+                    val tag = "geoip-$code"
+                    sets.putIfAbsent(
+                        tag,
+                        JSONObject()
+                            .put("tag", tag)
+                            .put("type", "remote")
+                            .put("format", "binary")
+                            .put("url", "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-$code.srs")
+                    )
+                    obj.put("rule_set", JSONArray().put(tag))
+                }
+            }
+            "GEOSITE" -> {
+                val code = v.lowercase()
+                val tag = "geosite-$code"
+                sets.putIfAbsent(
+                    tag,
+                    JSONObject()
+                        .put("tag", tag)
+                        .put("type", "remote")
+                        .put("format", "binary")
+                        .put("url", "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-$code.srs")
+                )
+                obj.put("rule_set", JSONArray().put(tag))
+            }
+            else -> return null
+        }
+        if (target == "reject") obj.put("action", "reject")
+        else obj.put("action", "route").put("outbound", target)
+        return obj
+    }
+
+    private val mergeFields = setOf("domain", "domain_suffix", "domain_keyword", "ip_cidr", "rule_set")
+
+    private fun singleMergeField(o: JSONObject): String? {
+        var found: String? = null
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (k == "action" || k == "outbound") continue
+            if (k !in mergeFields) return null
+            if (o.optJSONArray(k) == null) return null
+            if (found != null) return null
+            found = k
+        }
+        return found
+    }
+
+    private fun compactRules(rules: List<JSONObject>): List<JSONObject> {
+        val out = mutableListOf<JSONObject>()
+        for (r in rules) {
+            val f = singleMergeField(r)
+            if (f != null && out.isNotEmpty()) {
+                val prev = out.last()
+                if (prev.optString("action") == r.optString("action") &&
+                    prev.optString("outbound") == r.optString("outbound") &&
+                    singleMergeField(prev) == f
+                ) {
+                    val dst = prev.getJSONArray(f)
+                    val src = r.getJSONArray(f)
+                    for (i in 0 until src.length()) dst.put(src.get(i))
+                    continue
+                }
+            }
+            out.add(r)
+        }
+        return out
+    }
+}

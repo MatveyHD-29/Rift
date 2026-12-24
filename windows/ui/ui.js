@@ -293,3 +293,13 @@ function table(headers, rows) {
   }
   return children(element("table"),head,body);
 }
+
+async function download(doc) {
+  const blob = new Blob([doc.text || ""], {type: "text/plain;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = doc.name || "export.txt";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

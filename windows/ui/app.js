@@ -1,6 +1,6 @@
 "use strict";
 
-const titles = {home: "Главная", servers: "Серверы", routing: "Маршрутизация", config: "Конфигурации", traffic: "Логи и домены", settings: "Настройки"};
+const titles = {home: "Главная", servers: "Серверы", routing: "Маршрутизация", traffic: "Логи и домены", settings: "Настройки"};
 const modeLabels = {rules: "По правилам", proxy: "Весь трафик через VPN"};
 const captureLabels = {local: "Локальный прокси", system: "Системный прокси Windows", tun: "Системный VPN (TUN)"};
 
@@ -411,9 +411,7 @@ function render() {
     addGroupBtn.append(plusSvgIcon());
     toolbar.append(addGroupBtn);
   }
-  if (page === "config") toolbar.append(button("Новый файл",newConfig),button("Импорт по ссылке",importConfigLink),
-    button("Импорт файлов",importFiles,"primary"));
-  const view = {home,servers,routing,config:configurations,traffic,settings}[page]();
+  const view = {home,servers,routing,traffic,settings}[page]();
   if (page === "home" || page === "routing") {
     $("content").replaceChildren(...view);
     if (page === "routing" && prevGroupsScroll > 0) {

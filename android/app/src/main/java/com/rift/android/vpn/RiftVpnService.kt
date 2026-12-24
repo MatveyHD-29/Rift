@@ -15,7 +15,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.rift.android.MainActivity
 import com.rift.android.data.AppRepository
-import com.rift.android.data.ConfManager
+import com.rift.android.data.SingBoxCompiler
 import com.rift.android.data.RecordedDomainGroup
 import com.rift.android.data.RecordedHost
 import com.rift.android.data.RuntimeState
@@ -280,9 +280,10 @@ class RiftVpnService : VpnService() {
                 val cacheDbFile = File(filesDir, "cache.db")
                 listOf("", "-wal", "-shm").forEach { runCatching { File(cacheDbFile.absolutePath + it).delete() } }
                 val cacheDb = cacheDbFile.absolutePath
-                val configJson = ConfManager.compileSingBoxConfig(state, proxyPort, apiPort, apiSecret, cacheDb)
+                val (configJson, compiledLabels) = SingBoxCompiler.compileSingBoxConfig(state, proxyPort, apiPort, apiSecret, cacheDb)
+                routeLabels = compiledLabels
                 val configFile = File(filesDir, "sing-box-config.json")
-                configFile.writeText(configJson.toString(2))
+                configFile.writeText(configJson)
 
                 val sbBin = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
                 if (!sbBin.exists()) error("Не найдено ядро libsingbox.so")

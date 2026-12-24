@@ -138,9 +138,7 @@ function stopRoutingPulses() {
 }
 
 function finalPolicyFromRules() {
-  const ungrouped = model.ungroupedRules || [];
-  const finalRule = ungrouped.find(r => r.kind === "FINAL" || r.kind === "MATCH");
-  return finalRule?.policy || "PROXY";
+  return model.defaultPolicy || model.settings?.routing?.defaultPolicy || "PROXY";
 }
 
 function buildRoutingDiagram(groups) {
@@ -277,8 +275,7 @@ function buildRoutingDiagram(groups) {
 }
 
 function routing() {
-  const groups = model.ruleGroups || [];
-  const ungrouped = model.ungroupedRules || [];
+  const groups = model.ruleGroups || model.settings?.routing?.groups || [];
   const diagram = buildRoutingDiagram(groups);
   const groupNodes = groups.map(g => {
     const isOpen = expandedRuleGroups.has(g.name);
@@ -347,15 +344,20 @@ function routing() {
 
   const finalPol = finalPolicyFromRules();
   const activeSrv = activeProfileObj();
-  const defaultDest = finalPol === "PROXY"
-    ? `VPN · ${activeSrv ? activeSrv.name : "PROXY"}`
-    : finalPol;
+  const defaultSel = select(
+    {
+      PROXY: `Всё через VPN (${activeSrv ? activeSrv.name : "основной"})`,
+      DIRECT: "Напрямую (только выбранные группы через VPN)"
+    },
+    finalPol,
+    value => run({action: "routing-default", value}, "Правило по умолчанию обновлено")
+  );
   const defaultCard = children(element("div", undefined, "rg-card default-route"),
     children(element("div", undefined, "rg-head"),
       children(element("div", undefined, "rg-title"),
         groupIconSvg("globe"),
         element("span", "Весь остальной трафик")),
-      element("span", defaultDest, "proto-pill")));
+      defaultSel));
 
   const groupsScroll = children(element("div", undefined, "rg-groups-scroll"),
     ...(groupNodes.length ? groupNodes : [element("p", "Групп пока нет. Нажмите «+», чтобы настроить исключения.", "muted")]),

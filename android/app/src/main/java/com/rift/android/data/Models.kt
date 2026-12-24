@@ -34,25 +34,22 @@ data class Subscription(
 data class RuleEntry(
     val kind: String,
     val value: String,
-    val policy: String,
+    val policy: String = "",
     val extra: String = ""
-) {
-    fun formatLine(): String {
-        val k = kind.trim().uppercase()
-        val v = value.trim()
-        val p = policy.trim()
-        val e = extra.trim()
-        if (k == "FINAL" || k == "MATCH") return "$k,$p"
-        return if (e.isNotEmpty()) "$k,$v,$p,$e" else "$k,$v,$p"
-    }
-}
+)
 
 data class RuleGroup(
     val name: String,
     val policy: String,
     val enabled: Boolean = true,
     val icon: String = "globe",
-    val rules: List<RuleEntry> = emptyList()
+    val rules: List<RuleEntry> = emptyList(),
+    val id: String = UUID.randomUUID().toString().replace("-", "").take(12)
+)
+
+data class RoutingState(
+    val defaultPolicy: String = "PROXY", // "PROXY" | "DIRECT"
+    val groups: List<RuleGroup> = SingBoxCompiler.defaultGroups()
 )
 
 data class RecordedHost(
@@ -81,8 +78,7 @@ data class AppState(
     val subUpdateHours: Int = 0,
     val appFilterMode: String = "all", // "all" | "bypass" | "only"
     val selectedApps: List<String> = emptyList(),
-    val confName: String = "rift.conf",
-    val confText: String = ConfManager.DEFAULT_CONF
+    val routing: RoutingState = RoutingState()
 )
 
 data class RuntimeState(

@@ -102,19 +102,17 @@ func TestCompilePerformanceDefaults(t *testing.T) {
 		t.Fatalf("expected insecure tls flag, got %v", tls)
 	}
 
-	doc := document{
-		Name:    "test.conf",
-		Text:    "[Rule]\nDOMAIN-SUFFIX,example.com,PROXY\nFINAL,DIRECT\n[URL Rewrite]\n^http://a.example/ https://b.example/ 302\n",
-		Enabled: true,
-	}
 	s := state{
-		Mode:             "rules",
-		Capture:          "tun",
-		ActiveDoc:        "test.conf",
-		ActiveProfile:    p2.ID,
-		Profiles:         []profile{p1, p2},
-		Documents:        []document{doc},
-		DisableHTTPProxy: true,
+		Mode:          "rules",
+		Capture:       "tun",
+		ActiveProfile: p2.ID,
+		Profiles:      []profile{p1, p2},
+		Routing: routingState{
+			DefaultPolicy: "DIRECT",
+			Groups: []ruleGroup{
+				{ID: "g1", Name: "Test", Policy: "PROXY", Enabled: true, Rules: []ruleEntry{{Kind: "DOMAIN-SUFFIX", Value: "example.com"}}},
+			},
+		},
 	}
 	c := compile(s, 10808, 9090, "sec")
 
@@ -132,9 +130,6 @@ func TestCompilePerformanceDefaults(t *testing.T) {
 	if _, hasFindProcess := route["find_process"]; hasFindProcess {
 		t.Fatalf("find_process should not be enabled without process rules")
 	}
-	if c.HTTP.enabled() {
-		t.Fatalf("expected HTTP proxy frontend to be disabled when DisableHTTPProxy is true")
-	}
 	// Check proxy selector has all profiles and defaults to p2.
 	var proxySel object
 	for _, ob := range c.Config["outbounds"].([]object) {
@@ -148,7 +143,7 @@ func TestCompilePerformanceDefaults(t *testing.T) {
 	}
 
 	// Enabling a PROCESS-NAME rule should turn on find_process in TUN mode.
-	s.Documents[0].Text = "[Rule]\nPROCESS-NAME,chrome.exe,PROXY\nFINAL,DIRECT\n"
+	s.Routing.Groups[0].Rules = []ruleEntry{{Kind: "PROCESS-NAME", Value: "chrome.exe"}}
 	s.DebugLog = true
 	c2 := compile(s, 10808, 9090, "sec")
 	if c2.Config["route"].(object)["find_process"] != true {
@@ -246,18 +241,18 @@ func TestCompileGlobalModeStripsAllRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := document{
-		Name:    "rules.conf",
-		Text:    "[General]\nalways-reject-url-rewrite = true\n[Proxy Group]\nG = select, DIRECT, S1\n[Rule]\nDOMAIN-SUFFIX,blocked.example,REJECT\nDOMAIN-SUFFIX,direct.example,DIRECT\nFINAL,DIRECT\n[URL Rewrite]\n^http://ad.example/ - reject\n",
-		Enabled: true,
-	}
 	s := state{
 		Mode:          "proxy",
 		Capture:       "system",
-		ActiveDoc:     "rules.conf",
 		ActiveProfile: p1.ID,
 		Profiles:      []profile{p1},
-		Documents:     []document{doc},
+		Routing: routingState{
+			DefaultPolicy: "DIRECT",
+			Groups: []ruleGroup{
+				{ID: "g1", Name: "Block", Policy: "REJECT", Enabled: true, Rules: []ruleEntry{{Kind: "DOMAIN-SUFFIX", Value: "blocked.example"}}},
+				{ID: "g2", Name: "Direct", Policy: "DIRECT", Enabled: true, Rules: []ruleEntry{{Kind: "DOMAIN-SUFFIX", Value: "direct.example"}}},
+			},
+		},
 	}
 	c := compile(s, 10808, 9090, "sec")
 	route := c.Config["route"].(object)
@@ -268,9 +263,6 @@ func TestCompileGlobalModeStripsAllRules(t *testing.T) {
 		if r["domain_suffix"] != nil || r["domain"] != nil || r["domain_keyword"] != nil {
 			t.Fatalf("user rule leaked into Global mode: %v", r)
 		}
-	}
-	if c.HTTP.enabled() {
-		t.Fatalf("URL rewrite leaked into Global mode")
 	}
 	dns := c.Config["dns"].(object)
 	if dns["final"] != "dns-remote" || dns["strategy"] != "ipv4_only" {
@@ -354,19 +346,13 @@ func TestSingBoxCheckCompiledConfigs(t *testing.T) {
 		Name:     "Test HTTP",
 		Outbound: object{"type": "http", "server": "198.51.100.42", "server_port": 8080},
 	}
-	conf := strings.Join([]string{
-		"[General]",
-		"dns-server = system",
-		"",
-		"[Rule]",
-		"# @group name=DirectGroup policy=DIRECT enabled=1",
-		"DOMAIN-SUFFIX,bank.example,DIRECT",
-		"# @endgroup",
-		"# @group name=ProxyGroup policy=PROXY enabled=1",
-		"DOMAIN-SUFFIX,video.example,PROXY",
-		"# @endgroup",
-		"FINAL,PROXY",
-	}, "\n")
+	routing := routingState{
+		DefaultPolicy: "PROXY",
+		Groups: []ruleGroup{
+			{ID: "g1", Name: "DirectGroup", Policy: "DIRECT", Enabled: true, Rules: []ruleEntry{{Kind: "DOMAIN-SUFFIX", Value: "bank.example"}}},
+			{ID: "g2", Name: "ProxyGroup", Policy: "PROXY", Enabled: true, Rules: []ruleEntry{{Kind: "DOMAIN-SUFFIX", Value: "video.example"}}},
+		},
+	}
 	cases := []struct {
 		mode    string
 		capture string
@@ -384,8 +370,7 @@ func TestSingBoxCheckCompiledConfigs(t *testing.T) {
 				Capture:       tc.capture,
 				ActiveProfile: p1.ID,
 				Profiles:      []profile{p1},
-				ActiveDoc:     "test.conf",
-				Documents:     []document{{Name: "test.conf", Text: conf, Enabled: true}},
+				Routing:       routing,
 			}
 			c := compile(s, 10808, 9090, "sec")
 			data, err := json.MarshalIndent(c.Config, "", "  ")
@@ -415,13 +400,12 @@ func TestCompileHTTPProxyTUNAndDisabledRulesDoc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conf := strings.Join([]string{
-		"[General]",
-		"dns-server = system,94.140.14.14,94.140.15.15",
-		"[Rule]",
-		"DOMAIN-SUFFIX,direct.example,DIRECT",
-		"FINAL,PROXY",
-	}, "\n")
+	routing := routingState{
+		DefaultPolicy: "PROXY",
+		Groups: []ruleGroup{
+			{ID: "g1", Name: "Direct", Policy: "DIRECT", Enabled: true, Rules: []ruleEntry{{Kind: "DOMAIN-SUFFIX", Value: "direct.example"}}},
+		},
+	}
 
 	singBox, _ := filepath.Abs("sing-box.exe")
 	_, hasSingBox := os.Stat(singBox)
@@ -437,8 +421,7 @@ func TestCompileHTTPProxyTUNAndDisabledRulesDoc(t *testing.T) {
 				DNSStrategy:   "prefer_ipv4",
 				ActiveProfile: httpProf.ID,
 				Profiles:      []profile{httpProf},
-				ActiveDoc:     "rules.conf",
-				Documents:     []document{{Name: "rules.conf", Text: conf, Enabled: true}},
+				Routing:       routing,
 			}
 			c := compile(s, 10808, 9090, "sec")
 			dns := c.Config["dns"].(object)
@@ -500,8 +483,7 @@ func TestCompileHTTPProxyTUNAndDisabledRulesDoc(t *testing.T) {
 			Capture:       "tun",
 			ActiveProfile: vlessProf.ID,
 			Profiles:      []profile{vlessProf},
-			ActiveDoc:     "rules.conf",
-			Documents:     []document{{Name: "rules.conf", Text: conf, Enabled: true}},
+			Routing:       routing,
 		}
 		c := compile(s, 10808, 9090, "sec")
 		for _, r := range c.Config["route"].(object)["rules"].([]object) {
@@ -511,22 +493,27 @@ func TestCompileHTTPProxyTUNAndDisabledRulesDoc(t *testing.T) {
 		}
 	})
 
-	// 3. Disabled active rules document (Enabled: false): must NOT apply its rules.
-	t.Run("disabled_active_doc_ignored", func(t *testing.T) {
+	// 3. Disabled rule group: must NOT apply its rules.
+	t.Run("disabled_group_ignored", func(t *testing.T) {
+		disabledRouting := routingState{
+			DefaultPolicy: "PROXY",
+			Groups: []ruleGroup{
+				{ID: "g1", Name: "Direct", Policy: "DIRECT", Enabled: false, Rules: []ruleEntry{{Kind: "DOMAIN-SUFFIX", Value: "direct.example"}}},
+			},
+		}
 		s := state{
 			Mode:          "rules",
 			Capture:       "tun",
 			ActiveProfile: httpProf.ID,
 			Profiles:      []profile{httpProf},
-			ActiveDoc:     "rules.conf",
-			Documents:     []document{{Name: "rules.conf", Text: conf, Enabled: false}},
+			Routing:       disabledRouting,
 		}
 		c := compile(s, 10808, 9090, "sec")
 		for _, r := range c.Config["route"].(object)["rules"].([]object) {
 			if sfx, ok := r["domain_suffix"].([]string); ok {
 				for _, d := range sfx {
 					if d == "direct.example" {
-						t.Fatalf("rules from disabled ActiveDoc must not be applied: %v", r)
+						t.Fatalf("rules from disabled group must not be applied: %v", r)
 					}
 				}
 			}
@@ -551,27 +538,24 @@ func TestFullBackupExportImportRoundTrip(t *testing.T) {
 		Subscriptions: []subscription{
 			{ID: "sub-1", Name: "MySub", URL: "https://example.com/sub", Usage: "upload=1; download=2", Updated: "2026-12-20T10:00:00Z"},
 		},
-		Documents: []document{
-			{Name: "rules.conf", Text: "[General]\nipv6 = false\n[Rule]\nDOMAIN-SUFFIX,tbank.ru,DIRECT\nFINAL,PROXY\n", Enabled: true},
-			{Name: "backup.conf", Text: "[Rule]\nFINAL,DIRECT\n", Enabled: false},
+		Routing: routingState{
+			DefaultPolicy: "PROXY",
+			Groups: []ruleGroup{
+				{ID: "g1", Name: "Банки", Icon: "bank", Policy: "DIRECT", Enabled: true, Rules: []ruleEntry{{Kind: "DOMAIN-SUFFIX", Value: "tbank.ru"}}},
+				{ID: "g2", Name: "Реклама", Icon: "shield", Policy: "REJECT", Enabled: true, Rules: []ruleEntry{{Kind: "DOMAIN", Value: "ads.example"}}},
+			},
 		},
-		Modules: []document{
-			{Name: "extra.module", Text: "[Rule]\nDOMAIN,ads.example,REJECT\n", Enabled: true},
-		},
-		ActiveDoc:        "rules.conf",
-		ActiveProfile:    p2.ID,
-		Mode:             "rules",
-		Capture:          "tun",
-		DebugLog:         true,
-		DisableHTTPProxy: true,
-		DNSStrategy:      "ipv4_only",
-		TUNStack:         "gvisor",
-		TUNMTU:           1500,
-		SelectedMembers:  map[string]string{"ProxyGroup": "node-" + p1.ID},
-		Theme:            "dark",
-		AutoStart:        true,
-		SubUpdateHours:   6,
-		AppIcon:          "blue",
+		ActiveProfile:  p2.ID,
+		Mode:           "rules",
+		Capture:        "tun",
+		DebugLog:       true,
+		DNSStrategy:    "ipv4_only",
+		TUNStack:       "gvisor",
+		TUNMTU:         1500,
+		Theme:          "dark",
+		AutoStart:      true,
+		SubUpdateHours: 6,
+		AppIcon:        "blue",
 	}
 
 	dir := t.TempDir()
@@ -595,9 +579,7 @@ func TestFullBackupExportImportRoundTrip(t *testing.T) {
 		Capture: "local",
 		Theme:   "light",
 		AppIcon: "dark",
-		Documents: []document{
-			{Name: "stale.conf", Text: "[Rule]\nFINAL,DIRECT\n", Enabled: true},
-		},
+		Routing: routingState{DefaultPolicy: "DIRECT", Groups: []ruleGroup{}},
 	}
 	if err := app.save(); err != nil {
 		t.Fatal(err)
@@ -616,7 +598,7 @@ func TestFullBackupExportImportRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("importBackupJSON: %v", err)
 	}
-	if res["profiles"] != 2 || res["subscriptions"] != 1 || res["documents"] != 2 {
+	if res["profiles"] != 2 || res["subscriptions"] != 1 || res["groups"] != 2 {
 		t.Fatalf("unexpected import counts: %v", res)
 	}
 
