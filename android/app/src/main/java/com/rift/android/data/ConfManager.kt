@@ -259,7 +259,7 @@ object ConfManager {
 
         val activeProfile = state.profiles.find { it.id == state.activeProfileId } ?: state.profiles.firstOrNull()
         val activeIsHttp = activeProfile?.type.equals("http", ignoreCase = true)
-        val useRemoteDns = state.mode != "direct" && activeNodeTag.isNotEmpty()
+        val useRemoteDns = activeNodeTag.isNotEmpty()
 
         val dnsServers = JSONArray()
             .put(secureDirectDnsServer(state.secureDns, "dns-direct"))
@@ -299,11 +299,7 @@ object ConfManager {
             }
         }
 
-        var finalOutbound = when (state.mode) {
-            "direct" -> "direct"
-            "proxy" -> if (activeNodeTag.isNotEmpty()) "proxy" else "direct"
-            else -> if (activeNodeTag.isNotEmpty()) "proxy" else "direct"
-        }
+        var finalOutbound = if (activeNodeTag.isNotEmpty()) "proxy" else "direct"
 
         val directDomains = mutableListOf<String>()
         val directSuffixes = mutableListOf<String>()

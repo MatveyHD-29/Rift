@@ -231,8 +231,10 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 	if mode == "" {
 		mode = winState.Mode
 	}
-	if mode == "rules" || mode == "proxy" || mode == "direct" {
+	if mode == "rules" || mode == "proxy" {
 		app.state.Mode = mode
+	} else if mode != "" {
+		app.state.Mode = "rules"
 	}
 
 	capture := windowsV2.Capture

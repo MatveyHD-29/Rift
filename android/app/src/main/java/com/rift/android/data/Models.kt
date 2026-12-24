@@ -72,7 +72,7 @@ data class AppState(
     val profiles: List<Profile> = emptyList(),
     val subscriptions: List<Subscription> = emptyList(),
     val activeProfileId: String = "",
-    val mode: String = "rules", // "rules" | "proxy" | "direct"
+    val mode: String = "rules", // "rules" | "proxy"
     val theme: String = "dark", // "dark" | "light"
     val appIcon: String = "dark", // "dark" | "light" | "blue" | "metal"
     val speedUnit: String = "bytes", // "bytes" | "bits"

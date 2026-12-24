@@ -332,7 +332,7 @@ func TestTunLifecycle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	app := &application{dir: t.TempDir(), binary: binary}
-	e, err := app.startEngine(ctx, state{Mode: "direct", Capture: "tun"})
+	e, err := app.startEngine(ctx, state{Mode: "rules", Capture: "tun"})
 	if err != nil {
 		t.Fatal(err)
 	}

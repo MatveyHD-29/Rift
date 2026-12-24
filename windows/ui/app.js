@@ -1,7 +1,7 @@
 "use strict";
 
 const titles = {home: "Главная", servers: "Серверы", routing: "Маршрутизация", config: "Конфигурации", traffic: "Логи и домены", settings: "Настройки"};
-const modeLabels = {rules: "По правилам файла", proxy: "Всё через выбранный сервер", direct: "Всё напрямую"};
+const modeLabels = {rules: "По правилам", proxy: "Весь трафик через VPN"};
 const captureLabels = {local: "Локальный прокси", system: "Системный прокси Windows", tun: "Системный VPN (TUN)"};
 
 let page = "home";

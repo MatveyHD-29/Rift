@@ -371,7 +371,7 @@ fun RiftApp(
                                     onToggleConnect = {
                                         if (runtime.connected || runtime.connecting) {
                                             onRequestDisconnect()
-                                        } else if (state.profiles.isEmpty() && state.mode != "direct") {
+                                        } else if (state.profiles.isEmpty()) {
                                             scope.launch { snackbar.showSnackbar("Сначала добавьте сервер, подписку или сделайте «Импорт»") }
                                         } else {
                                             onRequestConnect()

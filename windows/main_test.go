@@ -375,7 +375,6 @@ func TestSingBoxCheckCompiledConfigs(t *testing.T) {
 		{"rules", "tun"},
 		{"proxy", "system"},
 		{"proxy", "tun"},
-		{"direct", "system"},
 	}
 	tmp := t.TempDir()
 	for _, tc := range cases {
@@ -592,7 +591,7 @@ func TestFullBackupExportImportRoundTrip(t *testing.T) {
 
 	// 2. Wipe/mutate in-memory state and state.json on disk.
 	app.state = state{
-		Mode:    "direct",
+		Mode:    "proxy",
 		Capture: "local",
 		Theme:   "light",
 		AppIcon: "dark",

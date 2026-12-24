@@ -670,7 +670,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		out["reloaded"] = app.reloadIfRunning(r.Context()) == nil
 		return out, nil
 	case "mode":
-		if !contains([]string{"direct", "proxy", "rules"}, input.Value) {
+		if !contains([]string{"proxy", "rules"}, input.Value) {
 			return nil, fmt.Errorf("неизвестный режим маршрутизации")
 		}
 		app.state.Mode = input.Value

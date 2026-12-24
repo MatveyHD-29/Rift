@@ -326,7 +326,13 @@ func (app *application) load() error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(data, &app.state)
+	if err := json.Unmarshal(data, &app.state); err != nil {
+		return err
+	}
+	if app.state.Mode != "rules" && app.state.Mode != "proxy" {
+		app.state.Mode = "rules"
+	}
+	return nil
 }
 
 func (app *application) save() error {

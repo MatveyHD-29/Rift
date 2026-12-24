@@ -413,10 +413,10 @@ func compile(s state, port, apiPort int, secret string) compiled {
 			},
 		})
 	}
-	if dns["strategy"] == "ipv4_only" && (s.Capture == "tun" || s.Mode != "direct") {
+	if dns["strategy"] == "ipv4_only" {
 		rules = append(rules, object{"ip_version": 6, "action": "reject"})
 	}
-	if s.Mode != "direct" && selected != "" {
+	if selected != "" {
 		rules = append(rules, object{"network": "udp", "port": 443, "action": "reject"})
 		rules = append(rules, object{"protocol": "quic", "action": "reject"})
 		if selectedIsHTTP {

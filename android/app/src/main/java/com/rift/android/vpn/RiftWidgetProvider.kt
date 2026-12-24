@@ -33,7 +33,6 @@ open class RiftWidgetProvider : AppWidgetProvider() {
 
             val modeLabel = when (state.mode) {
                 "proxy" -> "Всё VPN"
-                "direct" -> "Напрямую"
                 else -> "По правилам"
             }
             val titleText = if (active != null) "${active.name} · ${active.shortProto}" else "Rift"
