@@ -1,0 +1,40 @@
+# Signing keys & local environment (NEVER commit!)
+*.jks
+*.keystore
+local.properties
+
+# Built binaries & third-party native cores (distributed via GitHub Releases)
+*.exe
+*.dll
+*.syso
+*.apk
+*.aab
+*.aar
+*.so
+*.zip
+*.tar.gz
+
+# Gradle & IDE build artifacts
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/.idea/
+*.iml
+
+# OS / temp
+.DS_Store
+Thumbs.db
+windows/dist/
+windows/bundledata/
+
+# Graphify heavy artifacts & cache (keep GRAPH_REPORT.md / graph.json if desired, ignore HTML & cache)
+graphify-out/graph.html
+graphify-out/cache/
+graphify-out/.graphify_*
+graphify-out/manifest.json
+
+# Local third-party plugins & junctions
+.gemini/plugins/
+.agents/plugins/
+.agents/skills/

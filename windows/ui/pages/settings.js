@@ -1,0 +1,271 @@
+"use strict";
+
+function settings() {
+  const s = model.settings || {};
+  const capture = select(captureLabels, s.capture, value => run({action: "listen", value}));
+  capture.disabled = Boolean(current.running);
+  const savePerf = patch => run({
+    action: "perf-settings",
+    perf: {
+      debugLog: Boolean(s.debugLog),
+      disableHttpProxy: Boolean(s.disableHttpProxy),
+      dnsStrategy: s.dnsStrategy || "prefer_ipv4",
+      secureDns: s.secureDns || "auto",
+      tunStack: s.tunStack || "mixed",
+      tunMtu: Number(s.tunMtu) || 1400,
+      ...patch
+    }
+  }, current.running ? "Сохранено. Переподключите Rift для применения." : "Настройки производительности сохранены");
+  const secureDns = select(
+    {
+      auto: "Авто (DoH · Google + Cloudflare)",
+      "cloudflare-doh": "Cloudflare DoH (1.1.1.1)",
+      "google-doh": "Google DoH (8.8.8.8)",
+      "quad9-doh": "Quad9 DoH (9.9.9.9)",
+      "adguard-doh": "AdGuard DoH (94.140.14.14)",
+      "cloudflare-dot": "Cloudflare DoT (1.1.1.1:853)",
+      "google-dot": "Google DoT (8.8.8.8:853)",
+      udp: "Обычный UDP (8.8.8.8)"
+    },
+    s.secureDns || "auto",
+    value => savePerf({secureDns: value})
+  );
+  const dnsStrategy = select(
+    {prefer_ipv4: "Сначала IPv4 (быстрее на Windows)", ipv4_only: "Только IPv4", prefer_ipv6: "Сначала IPv6"},
+    s.dnsStrategy || "prefer_ipv4",
+    value => savePerf({dnsStrategy: value})
+  );
+  const fastHttp = element("input");
+  fastHttp.type = "checkbox";
+  fastHttp.checked = Boolean(s.disableHttpProxy);
+  fastHttp.addEventListener("change", () => savePerf({disableHttpProxy: fastHttp.checked}));
+  const debugLog = element("input");
+  debugLog.type = "checkbox";
+  debugLog.checked = Boolean(s.debugLog);
+  debugLog.addEventListener("change", () => savePerf({debugLog: debugLog.checked}));
+  const tunStack = select({mixed: "Mixed (рекомендуется)", system: "System (быстрее для TCP)", gvisor: "gVisor"},
+    s.tunStack || "mixed", value => savePerf({tunStack: value}));
+  const tunMtu = select({"1400": "1400 (рекомендуется)", "1500": "1500", "9000": "9000"},
+    String(s.tunMtu || 1400), value => savePerf({tunMtu: Number(value)}));
+  const autoStart = element("input");
+  autoStart.type = "checkbox";
+  autoStart.checked = Boolean(s.autoStart);
+  autoStart.addEventListener("change", () => run(
+    {action: "autostart", enabled: autoStart.checked},
+    autoStart.checked ? "Автозапуск с Windows включён" : "Автозапуск с Windows отключён",
+    true
+  ));
+  const subInterval = select({
+    "0": "Выключено",
+    "1": "Каждый 1 час",
+    "3": "Каждые 3 часа",
+    "6": "Каждые 6 часов",
+    "12": "Каждые 12 часов",
+    "24": "Каждые 24 часа"
+  }, String(s.subUpdateHours || 0), value => run(
+    {action: "sub-update-hours", hours: Number(value)},
+    value === "0" ? "Автообновление подписок выключено" : `Автообновление подписок: каждые ${value} ч.`,
+    true
+  ));
+
+  const currentSpeedUnit = getSpeedUnit();
+  const speedSeg = element("div", undefined, "segmented-control");
+  speedSeg.setAttribute("role", "group");
+  speedSeg.setAttribute("aria-label", "Единицы измерения скорости");
+  for (const [val, label, hint] of [
+    ["bytes", "Байты", "КБ/с · МБ/с"],
+    ["bits", "Биты", "Кбит/с · Мбит/с"]
+  ]) {
+    const segBtn = button(label, () => {
+      if (getSpeedUnit() === val) return;
+      setSpeedUnit(val, true);
+      notify(`Единицы скорости: ${label.toLowerCase()} (${hint})`, false, true);
+      render();
+    }, "seg-btn" + (currentSpeedUnit === val ? " active" : ""));
+    segBtn.setAttribute("aria-pressed", String(currentSpeedUnit === val));
+    segBtn.title = hint;
+    speedSeg.append(segBtn);
+  }
+
+  const currentAppIcon = s.appIcon || "dark";
+  const iconChoices = children(element("div", undefined, "app-icon-picker"),
+    ...[["dark", "Тёмная"], ["light", "Светлая"], ["blue", "Синяя"], ["metal", "Металл"]].map(([key, label]) => {
+      const preview = element("span", undefined, "app-icon-preview");
+      preview.setAttribute("aria-hidden", "true");
+      preview.append(createRiftLogoSvg(key, 36));
+      const textEl = element("span", label, "app-icon-label");
+      const btn = children(
+        element("button", undefined, "app-icon-opt" + (currentAppIcon === key ? " active" : "")),
+        preview,
+        textEl
+      );
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", String(currentAppIcon === key));
+      btn.addEventListener("click", () => {
+        applyAppIcon(key);
+        run({action: "app-icon", value: key}, `Иконка изменена: ${label}`, true);
+      });
+      return btn;
+    })
+  );
+  const iconRow = children(element("div", undefined, "setting setting-stack"),
+    element("span", "Иконка приложения"),
+    iconChoices
+  );
+
+  const currentVer = $("app-version-pill")?.dataset.version || availableUpdate?.currentVersion || "1.1.4";
+  const updateStatusText = availableUpdate?.available
+    ? `Доступна новая версия v${availableUpdate.latestVersion}`
+    : `Текущая версия v${currentVer}`;
+
+  const appCard = panel("Приложение и внешний вид",
+    setting("Единицы измерения скорости", speedSeg),
+    iconRow,
+    setting("Запускать Rift вместе с Windows", autoStart),
+    setting("Автообновление подписок", subInterval)
+  );
+  appCard.classList.add("settings-card");
+
+  const netCard = panel("Сеть и производительность",
+    setting("Режим подключения", capture),
+    setting("Защищённый DNS (DoH / DoT)", secureDns),
+    setting("Стратегия DNS", dnsStrategy),
+    setting("Стек TUN", tunStack),
+    setting("MTU для TUN", tunMtu),
+    setting("Быстрый прокси (без HTTP Rewrite / User-Agent)", fastHttp),
+    setting("Подробный debug-журнал ядра (снижает скорость)", debugLog),
+    element("p", "TUN запускается с правами администратора. Локальный режим открывает прокси на 127.0.0.1.", "setting-note")
+  );
+  netCard.classList.add("settings-card");
+
+  const updateRow = children(element("div", undefined, "setting"),
+    children(element("div", undefined, "update-meta"),
+      element("span", updateStatusText, availableUpdate?.available ? "update-available-text" : "muted")
+    ),
+    button(availableUpdate?.available ? `Обновить до v${availableUpdate.latestVersion}` : "Проверить обновления", async () => {
+      try {
+        if (availableUpdate?.available) {
+          notify(`Скачивание v${availableUpdate.latestVersion}… Приложение перезапустится автоматически.`, false, true);
+          await api("/api/action", {action: "apply-update"}, 95000);
+          setTimeout(() => window.close(), 150);
+          return;
+        }
+        const info = await api("/api/action", {action: "check-update"}, 12000);
+        availableUpdate = info;
+        if (info.available) {
+          notify(`Найдена новая версия v${info.latestVersion}! Нажмите «Обновить» для установки.`, false, true);
+          render();
+        } else {
+          notify(`Установлена последняя версия v${info.currentVersion}`, false, true);
+        }
+      } catch (err) {
+        notify(err.message, true);
+      }
+    }, availableUpdate?.available ? "primary" : undefined)
+  );
+
+  const backupImportBtn = button("Импорт бэкапа", async () => {
+    try {
+      const res = await api("/api/action", {action: "import-backup-file"});
+      if (res?.cancelled) return;
+      if (!res?.fallback) {
+        await updateState();
+        await pollRuntime();
+        notify(`Импортировано: серверов ${res.profiles ?? 0}, подписок ${res.subscriptions ?? 0}, файлов ${res.documents ?? 0}`, false, true);
+        return;
+      }
+    } catch (err) {
+      notify(err.message || "Ошибка импорта бэкапа", true, true);
+      return;
+    }
+    const picker = input("file", "");
+    picker.accept = ".json,application/json";
+    picker.onchange = async () => {
+      const file = picker.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const res = await act({action: "import-backup", text}, null);
+        notify(`Импортировано: серверов ${res.profiles ?? 0}, подписок ${res.subscriptions ?? 0}, файлов ${res.documents ?? 0}`, false, true);
+      } catch (err) {
+        notify(err.message || "Ошибка импорта бэкапа", true, true);
+      }
+    };
+    picker.click();
+  }, "primary");
+
+  const backupExportBtn = button("Экспорт бэкапа", async () => {
+    try {
+      const res = await api("/api/action", {action: "export-backup"});
+      if (res?.cancelled) return;
+      if (res?.saved) {
+        notify(`Резервная копия сохранена: ${res.path}`, false, true);
+        return;
+      }
+      if (res?.fallback && typeof res.text === "string") {
+        await download({name: res.name || "rift-backup.json", text: res.text});
+        return;
+      }
+      const resp = await (window.__rpFetch || window.fetch)("/api/backup");
+      if (!resp.ok) throw new Error("Не удалось выгрузить бэкап");
+      const text = await resp.text();
+      await download({name: "rift-backup.json", text});
+    } catch (err) {
+      notify(err.message || "Ошибка экспорта бэкапа", true, true);
+    }
+  });
+
+  const systemCard = panel("Система и резервная копия",
+    updateRow,
+    setting("Резервная копия", children(element("div", undefined, "actions"), backupImportBtn, backupExportBtn)),
+    children(element("div", undefined, "actions"),
+      button("Ярлык на рабочем столе", async () => {
+        try {
+          await api("/api/action", {action: "create-shortcut"});
+          notify("Ярлык Rift создан на рабочем столе", false, true);
+        } catch (err) {
+          notify(err.message, true);
+        }
+      }),
+      button("Завершить Rift", async () => {
+        await api("/api/action", {action: "quit"});
+        setTimeout(() => window.close(), 150);
+      }, "danger")
+    )
+  );
+  systemCard.classList.add("settings-card");
+
+  const tabsBar = element("div", undefined, "settings-tabs");
+  tabsBar.setAttribute("role", "tablist");
+  tabsBar.setAttribute("aria-label", "Категории настроек");
+  for (const [id, title] of [
+    ["all", "Все"],
+    ["app", "Приложение"],
+    ["network", "Сеть и TUN"],
+    ["system", "Система"]
+  ]) {
+    const tabBtn = button(title, () => {
+      if (settingsTab === id) return;
+      settingsTab = id;
+      render();
+    }, "settings-tab" + (settingsTab === id ? " active" : ""));
+    tabBtn.setAttribute("role", "tab");
+    tabBtn.setAttribute("aria-selected", String(settingsTab === id));
+    tabsBar.append(tabBtn);
+  }
+
+  const grid = element("div", undefined, "settings-grid" + (settingsTab === "all" ? "" : " single"));
+  if (settingsTab === "all") {
+    const leftCol = children(element("div", undefined, "settings-col"), appCard, systemCard);
+    const rightCol = children(element("div", undefined, "settings-col"), netCard);
+    grid.append(leftCol, rightCol);
+  } else if (settingsTab === "app") {
+    grid.append(appCard);
+  } else if (settingsTab === "network") {
+    grid.append(netCard);
+  } else {
+    grid.append(systemCard);
+  }
+
+  return [children(element("div", undefined, "settings-shell"), tabsBar, grid)];
+}
