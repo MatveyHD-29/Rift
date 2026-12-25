@@ -20,7 +20,7 @@ function settings() {
   }, current.running ? "Сохранено. Переподключите Rift для применения." : "Настройки производительности сохранены");
   const secureDns = select(
     {
-      auto: "Авто (DoH · Google + Cloudflare)",
+      auto: "Авто (DoH · Google + CF)",
       "cloudflare-doh": "Cloudflare DoH (1.1.1.1)",
       "google-doh": "Google DoH (8.8.8.8)",
       "quad9-doh": "Quad9 DoH (9.9.9.9)",
@@ -181,7 +181,7 @@ function settings() {
         const info = await api("/api/action", {action: "check-update"}, 12000);
         availableUpdate = info;
         if (info.available) {
-          notify(`Найдена новая версия v${info.latestVersion}! Нажмите «Обновить» для установки.`, false, true);
+          notify(`Найдена новая версия v${info.latestVersion}. Нажмите «Обновить» для установки`, false, true);
           render();
         } else {
           notify(`Установлена последняя версия v${info.currentVersion}`, false, true);

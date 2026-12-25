@@ -147,7 +147,7 @@ function trafficBody() {
         element("span", `*.${g.base}`, "rec-base"));
       const head = children(element("div", undefined, "rec-head"), checkLabel);
       if (baseMatch) {
-        head.append(element("span", (baseMatch.enabled ? "✓ " : "⏸ ") + baseMatch.label, "rec-badge" + (baseMatch.enabled ? "" : " off")));
+        head.append(element("span", baseMatch.label, "rec-badge" + (baseMatch.enabled ? "" : " off")));
       }
       head.append(element("span", `${g.lastRoute || "—"} · ${g.totalHits} зап.`, "rec-meta"), toggleSubs);
       box.append(head);
@@ -172,7 +172,7 @@ function trafficBody() {
             scb,
             element("span", h.host));
           if (hostMatch) {
-            subRow.append(element("span", (hostMatch.enabled ? "✓ " : "⏸ ") + hostMatch.label, "rec-badge" + (hostMatch.enabled ? "" : " off")));
+            subRow.append(element("span", hostMatch.label, "rec-badge" + (hostMatch.enabled ? "" : " off")));
           }
           subRow.append(element("span", `(${h.lastRoute || "—"} · ${h.hits})`));
           subs.append(subRow);
@@ -226,8 +226,8 @@ function traffic() {
     await pollRuntime();
     if ($("traffic-body")) $("traffic-body").replaceChildren(trafficBody());
   });
-  const filter = input("search","Поиск по подключениям",trafficFilter);
-  filter.setAttribute("aria-label","Поиск по подключениям");
+  const filter = input("search", "Поиск", trafficFilter);
+  filter.setAttribute("aria-label", "Поиск");
   filter.oninput = () => {
     trafficFilter = filter.value;
     $("traffic-body").replaceChildren(trafficBody());
