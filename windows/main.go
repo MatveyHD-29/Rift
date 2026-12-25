@@ -558,10 +558,10 @@ func configureEdgeProfile(profileDir string) {
 
 func openWindow(address, dir string, width, height int) error {
 	if width < 640 || width > 3840 {
-		width = 1280
+		width = 1024
 	}
 	if height < 480 || height > 2160 {
-		height = 800
+		height = 780
 	}
 	switch runtime.GOOS {
 	case "windows":
