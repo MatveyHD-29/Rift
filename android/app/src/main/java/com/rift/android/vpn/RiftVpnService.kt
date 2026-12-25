@@ -158,16 +158,12 @@ class RiftVpnService : VpnService() {
     @Volatile private var totalUpBytes = 0L
     @Volatile private var tproxyStarted = false
     private val stopLock = Any()
-    private var apiPort = 0
-    private var mixedPort = 0
-    private var apiSecret = ""
+    private val clashApi = ClashApiClient()
+    private val domainRecorder = DomainRecorder()
     @Volatile private var lastNotifText = "Подключено"
     @Volatile private var recordingDomains = false
     private val logLines = ArrayDeque<String>(400)
-    private val domainHits = linkedMapOf<String, Pair<String, Int>>()
-    private val seenConnIds = linkedSetOf<String>()
     @Volatile private var routeLabels: Map<String, String> = emptyMap()
-    private val logHostRegex = Regex("""inbound(?: packet)? connection to ([a-zA-Z0-9.-]+):\d+""")
 
     override fun onCreate() {
         super.onCreate()
@@ -197,13 +193,13 @@ class RiftVpnService : VpnService() {
                 startJob = null
                 scope.launch {
                     val logsSnap = synchronized(logLines) { logLines.toList() }
-                    val recSnap = buildRecordedGroups()
+                    val recSnap = domainRecorder.buildGroups()
                     finishStopped(RuntimeState(connected = false, connecting = false, logs = logsSnap, recordedDomains = recSnap))
                 }
             }
             ACTION_SWITCH_PROXY -> {
                 val tag = intent.getStringExtra(EXTRA_NODE_TAG) ?: return START_STICKY
-                scope.launch { callClashPut("/proxies/proxy", JSONObject().put("name", tag).toString()) }
+                scope.launch { clashApi.put("/proxies/proxy", JSONObject().put("name", tag).toString()) }
             }
             ACTION_CLEAR_DOMAINS -> {
                 clearDomainsInternal()
@@ -275,9 +271,9 @@ class RiftVpnService : VpnService() {
                     }
                 }
                 val proxyPort = freePort()
-                mixedPort = proxyPort
-                apiPort = freePort()
-                apiSecret = UUID.randomUUID().toString().replace("-", "")
+                val apiPort = freePort()
+                val apiSecret = UUID.randomUUID().toString().replace("-", "")
+                clashApi.configure(apiPort, proxyPort, apiSecret)
 
                 val cacheDbFile = File(filesDir, "cache.db")
                 listOf("", "-wal", "-shm").forEach { runCatching { File(cacheDbFile.absolutePath + it).delete() } }
@@ -312,15 +308,7 @@ class RiftVpnService : VpnService() {
                                     logLines.addLast(line)
                                 }
                                 if (recordingDomains) {
-                                    logHostRegex.find(line)?.groupValues?.getOrNull(1)?.lowercase()?.let { h ->
-                                        if (h.contains('.') && !h.all { it.isDigit() || it == '.' }) {
-                                            synchronized(domainHits) {
-                                                val prev = domainHits[h]
-                                                domainHits[h] = (prev?.first ?: "PROXY") to ((prev?.second ?: 0) + 1)
-                                                if (domainHits.size > 400) domainHits.remove(domainHits.keys.first())
-                                            }
-                                        }
-                                    }
+                                    domainRecorder.observeLogLine(line)
                                 }
                             }
                         }
@@ -330,7 +318,7 @@ class RiftVpnService : VpnService() {
                 var ready = false
                 for (i in 0 until 40) {
                     if (!proc.isAlive) break
-                    if (callClashGet("/version") != null) {
+                    if (clashApi.get("/version") != null) {
                         ready = true
                         break
                     }
@@ -574,10 +562,10 @@ class RiftVpnService : VpnService() {
                 }
                 var conn: HttpURLConnection? = null
                 try {
-                    conn = (URL("http://127.0.0.1:$apiPort/traffic").openConnection() as HttpURLConnection).apply {
+                    conn = (URL("http://127.0.0.1:${clashApi.apiPort}/traffic").openConnection() as HttpURLConnection).apply {
                         connectTimeout = 2000
                         readTimeout = 2500
-                        setRequestProperty("Authorization", "Bearer $apiSecret")
+                        setRequestProperty("Authorization", "Bearer ${clashApi.apiSecret}")
                     }
                     if (conn.responseCode in 200..299) {
                         backoffMs = 1500L
@@ -638,7 +626,7 @@ class RiftVpnService : VpnService() {
                 }
                 tick++
                 if (activeFallbackId.isNotEmpty() && (tick == 1 || tick % 2 == 0)) {
-                    callClashGet("/proxies")?.let { pRaw ->
+                    clashApi.get("/proxies")?.let { pRaw ->
                         runCatching {
                             val proxies = JSONObject(pRaw).optJSONObject("proxies")
                             val proxyNow = proxies?.optJSONObject("proxy")?.optString("now").orEmpty()
@@ -650,7 +638,7 @@ class RiftVpnService : VpnService() {
                         }
                     }
                 }
-                val raw = callClashGet("/connections")
+                val raw = clashApi.get("/connections")
                 var down = totalDownBytes
                 var up = totalUpBytes
                 if (raw != null) {
@@ -661,7 +649,7 @@ class RiftVpnService : VpnService() {
                     }
                 }
                 val logsCopy = synchronized(logLines) { logLines.toList() }
-                val grouped = if (synchronized(domainHits) { domainHits.isNotEmpty() }) buildRecordedGroups() else emptyList()
+                val grouped = if (domainRecorder.isNotEmpty()) domainRecorder.buildGroups() else emptyList()
                 _runtime.update { cur ->
                     if (!cur.connected) cur else cur.copy(
                         connected = true,
@@ -684,10 +672,7 @@ class RiftVpnService : VpnService() {
     }
 
     private fun clearDomainsInternal() {
-        synchronized(domainHits) {
-            domainHits.clear()
-            seenConnIds.clear()
-        }
+        domainRecorder.clear()
         _runtime.update { it.copy(recordedDomains = emptyList()) }
     }
 
@@ -699,9 +684,9 @@ class RiftVpnService : VpnService() {
         if (!enabled) return
         recordJob = scope.launch {
             while (isActive && recordingDomains && coreProcess?.isAlive == true) {
-                val raw = callClashGet("/connections")
-                if (raw != null && observeConnectionsJson(raw)) {
-                    val grouped = buildRecordedGroups()
+                val raw = clashApi.get("/connections")
+                if (raw != null && domainRecorder.observeConnectionsJson(raw, routeLabels)) {
+                    val grouped = domainRecorder.buildGroups()
                     _runtime.update {
                         it.copy(
                             recordedDomains = grouped,
@@ -714,86 +699,13 @@ class RiftVpnService : VpnService() {
         }
     }
 
-    private fun observeConnectionsJson(raw: String): Boolean {
-        var changed = false
-        runCatching {
-            val conns = JSONObject(raw).optJSONArray("connections") ?: return false
-            val labels = routeLabels
-            for (i in 0 until conns.length()) {
-                val c = conns.optJSONObject(i) ?: continue
-                val meta = c.optJSONObject("metadata") ?: continue
-                val host = meta.optString("host")
-                    .ifBlank { meta.optString("sniffHost") }
-                    .trim()
-                    .lowercase()
-                    .trimEnd('.')
-                if (host.isEmpty() || !host.contains('.') || host.contains(':') || host.all { it.isDigit() || it == '.' }) {
-                    continue
-                }
-                val chains = c.optJSONArray("chains")
-                val rawTag = if (chains != null && chains.length() > 0) chains.optString(0) else ""
-                val route = labels[rawTag] ?: rawTag.ifBlank { "—" }
-                val connId = c.optString("id")
-                synchronized(domainHits) {
-                    val isNewConn = if (connId.isNotEmpty()) {
-                        if (seenConnIds.size >= 4000) {
-                            val iter = seenConnIds.iterator()
-                            repeat(2000) {
-                                if (iter.hasNext()) {
-                                    iter.next()
-                                    iter.remove()
-                                }
-                            }
-                        }
-                        seenConnIds.add(connId)
-                    } else true
-                    val prev = domainHits[host]
-                    if (prev == null) {
-                        domainHits[host] = route to 1
-                        if (domainHits.size > 400) domainHits.remove(domainHits.keys.first())
-                        changed = true
-                    } else if (isNewConn) {
-                        domainHits[host] = (if (route != "—") route else prev.first) to (prev.second + 1)
-                        changed = true
-                    } else if (route != "—" && prev.first != route) {
-                        domainHits[host] = route to prev.second
-                        changed = true
-                    }
-                }
-            }
-        }
-        return changed
-    }
-
-    private fun buildRecordedGroups(): List<RecordedDomainGroup> {
-        val snap = synchronized(domainHits) { domainHits.toMap() }
-        val byBase = linkedMapOf<String, MutableList<RecordedHost>>()
-        for ((host, pair) in snap) {
-            val base = baseDomain(host)
-            byBase.getOrPut(base) { mutableListOf() }.add(RecordedHost(host, pair.first, pair.second))
-        }
-        return byBase.map { (base, hosts) ->
-            RecordedDomainGroup(
-                baseDomain = base,
-                lastRoute = hosts.lastOrNull()?.lastRoute ?: "—",
-                hits = hosts.sumOf { it.hits },
-                hosts = hosts.sortedByDescending { it.hits }
-            )
-        }.sortedByDescending { it.hits }
-    }
-
-    private fun baseDomain(host: String): String {
-        val parts = host.split('.').filter { it.isNotEmpty() }
-        return if (parts.size <= 2) host else parts.takeLast(2).joinToString(".")
-    }
-
     private fun stopVpnInternal() {
         synchronized(stopLock) {
             unregisterNetworkWatcher()
             recordJob?.cancel()
             recordJob = null
             recordingDomains = false
-            synchronized(domainHits) { seenConnIds.clear() }
+            domainRecorder.clearSeenConnections()
             trafficJob?.cancel()
             trafficJob = null
             pollJob?.cancel()
@@ -827,87 +739,14 @@ class RiftVpnService : VpnService() {
 
     private fun freePort(): Int = ServerSocket(0).use { it.localPort }
 
-    /**
-     * Unified-delay HTTP 204 test over the local mixed proxy (127.0.0.1:mixedPort):
-     * 1) Warmup request establishes proxy TCP + VLESS/Reality TLS + upstream keep-alive.
-     * 2) Timed 2nd request on the same warm socket measures pure 1-RTT tunnel latency without handshake inflation.
-     */
     private fun measureActiveUnifiedDelayInternal(): Int {
-        val port = mixedPort
-        if (port <= 0 || coreProcess?.isAlive != true) return 0
-        val timeout = AppRepository.PING_TIMEOUT_MS
-        val host = AppRepository.PING_TEST_HOST
-        val url = AppRepository.PING_TEST_URL
-        return runCatching {
-            java.net.Socket().use { sock ->
-                sock.soTimeout = timeout
-                sock.tcpNoDelay = true
-                sock.connect(java.net.InetSocketAddress("127.0.0.1", port), 1500)
-                val out = sock.getOutputStream()
-                val reader = java.io.BufferedReader(java.io.InputStreamReader(sock.getInputStream(), Charsets.US_ASCII))
-
-                // 1) Warmup request (establishes tunnel & keep-alive)
-                val warmReq = "GET $url HTTP/1.1\r\nHost: $host\r\nConnection: keep-alive\r\n\r\n"
-                out.write(warmReq.toByteArray(Charsets.US_ASCII))
-                out.flush()
-                val warmStatus = reader.readLine() ?: return@runCatching 0
-                if (!warmStatus.startsWith("HTTP/1.")) return@runCatching 0
-                while (true) {
-                    val line = reader.readLine() ?: return@runCatching 0
-                    if (line.isEmpty()) break
-                }
-
-                // 2) Timed 2nd request on the already-warm tunnel socket
-                val timedReq = "GET $url HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n"
-                val start = android.os.SystemClock.elapsedRealtime()
-                out.write(timedReq.toByteArray(Charsets.US_ASCII))
-                out.flush()
-                val status = reader.readLine() ?: return@runCatching 0
-                val elapsed = (android.os.SystemClock.elapsedRealtime() - start).toInt().coerceAtLeast(1)
-                if (status.contains(" 204") || status.contains(" 200")) elapsed else 0
-            }
-        }.getOrDefault(0)
+        if (coreProcess?.isAlive != true) return 0
+        return clashApi.measureActiveUnifiedDelay()
     }
 
     private fun measureDelayInternal(nodeTag: String): Int {
-        if (apiPort <= 0 || apiSecret.isEmpty() || coreProcess?.isAlive != true) return 0
-        val encodedTag = java.net.URLEncoder.encode(nodeTag, "UTF-8")
-        val encodedUrl = java.net.URLEncoder.encode(AppRepository.PING_TEST_URL, "UTF-8")
-        val timeout = AppRepository.PING_TIMEOUT_MS
-        val raw = callClashGet("/proxies/$encodedTag/delay?url=$encodedUrl&timeout=$timeout", readTimeoutMs = timeout + 500)
-            ?: return 0
-        return runCatching { JSONObject(raw).optInt("delay", 0) }.getOrDefault(0)
-    }
-
-    private fun callClashGet(path: String, readTimeoutMs: Int = 3000): String? = runCatching {
-        val conn = (URL("http://127.0.0.1:$apiPort$path").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 2000
-            readTimeout = readTimeoutMs
-            setRequestProperty("Authorization", "Bearer $apiSecret")
-        }
-        try {
-            val ok = conn.responseCode in 200..299
-            if (ok) conn.inputStream.bufferedReader().use { it.readText() } else null
-        } finally {
-            conn.disconnect()
-        }
-    }.getOrNull()
-
-    private fun callClashPut(path: String, jsonBody: String) = runCatching {
-        val conn = (URL("http://127.0.0.1:$apiPort$path").openConnection() as HttpURLConnection).apply {
-            requestMethod = "PUT"
-            doOutput = true
-            connectTimeout = 1500
-            readTimeout = 2000
-            setRequestProperty("Authorization", "Bearer $apiSecret")
-            setRequestProperty("Content-Type", "application/json")
-        }
-        try {
-            conn.outputStream.use { it.write(jsonBody.toByteArray()) }
-            conn.responseCode
-        } finally {
-            conn.disconnect()
-        }
+        if (coreProcess?.isAlive != true) return 0
+        return clashApi.measureProxyDelay(nodeTag)
     }
 
     private fun updateNotification(text: String) {
