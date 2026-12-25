@@ -658,6 +658,31 @@ async function pingServerList(items) {
   if (page === "home") syncShell();
 }
 
+function srvLineIcon(kind) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.5");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const shapes = {
+    edit: [["path", {d: "M12 20h9"}], ["path", {d: "M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"}]],
+    close: [["path", {d: "M18 6 6 18"}], ["path", {d: "m6 6 12 12"}]],
+    refresh: [["path", {d: "M21 12a9 9 0 1 1-2.64-6.36"}], ["path", {d: "M21 3v6h-6"}]]
+  }[kind] || [];
+  for (const [tag, attrs] of shapes) {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.appendChild(el);
+  }
+  return svg;
+}
+
 function renderRightSidebar(targetEl) {
   const listEl = targetEl || $("server-list");
   if (!listEl) return;
@@ -691,46 +716,48 @@ function renderRightSidebar(targetEl) {
     const rawType = (p.outbound?.type || "").toLowerCase();
     const type = rawType === "socks" ? "SOCKS5" : rawType === "hysteria2" ? "HY2" : rawType === "wireguard" ? "WG" : rawType === "shadowsocks" ? "SS" : rawType.toUpperCase();
     const geo = geoForProfile(p);
-    const flag = window.RouteGlobe ? window.RouteGlobe.countryFlag(geo?.countryCode) : "🌐";
+    const code = (geo?.countryCode || (window.RouteGlobe ? window.RouteGlobe.coordsForName(p.name)?.code : "") || "").toUpperCase();
     const locText = geo
       ? [geo.country, geo.city].filter(Boolean).join(", ")
       : `${p.outbound?.server || ""}:${p.outbound?.server_port || ""}`;
     const delayLabel = delays.get(p.id) || "пинг";
     const isPinging = pingAnims.has(p.id) && pingAnims.get(p.id).timer;
-    const pingBadge = element("span", isPinging ? "⠋ ··" : delayLabel, "server-ping" + (isPinging ? " pinging" : ""));
+    const pingBadge = element("span", isPinging ? "…" : delayLabel, "server-ping" + (isPinging ? " pinging" : ""));
     pingBadge.dataset.pingId = p.id;
     if (!isPinging) applyPingTone(pingBadge, delayLabel);
-    pingBadge.title = current.running ? "Проверить задержку через прокси" : "Проверить TCP-пинг сервера";
+    pingBadge.title = "Проверить задержку через сервер";
     pingBadge.addEventListener("click", async e => {
       e.stopPropagation();
       await pingProfile(p, pingBadge);
       if (p.id === model.settings?.activeProfile) syncShell();
     });
-    const editBtn = element("span", "✎", "server-mini-btn");
-    editBtn.title = p.source ? "Переименовать сервер" : "Редактировать / переименовать";
+    const editBtn = children(element("span", undefined, "server-mini-btn"), srvLineIcon("edit"));
+    editBtn.title = p.source ? "Переименовать сервер" : "Редактировать сервер";
     editBtn.addEventListener("click", e => {
       e.stopPropagation();
       if (p.source) renameServerDialog(p);
       else openServerEditor(p.id, false);
     });
-    const delBtn = element("span", "×", "server-mini-btn del");
+    const delBtn = children(element("span", undefined, "server-mini-btn del"), srvLineIcon("close"));
     delBtn.title = "Удалить сервер";
     delBtn.addEventListener("click", e => {
       e.stopPropagation();
       confirmAction("Удалить сервер?", p.name, {action: "remove-profile", id: p.id});
     });
-    const insecureSuffix = p.outbound?.insecure ? " · ⚠ TLS" : "";
-    const metaNode = fromSub
-      ? children(element("span", undefined, "server-type sub-meta"),
-          element("span", type, "sub-proto-badge"),
-          element("span", locText + insecureSuffix, "sub-loc-text"))
-      : element("span", `${type} · ${locText}${insecureSuffix}`, "server-type");
+    const metaChildren = [
+      element("span", type, "sub-proto-badge"),
+      element("span", locText, "sub-loc-text")
+    ];
     if (p.outbound?.insecure) {
-      metaNode.title = "Внимание: отключена проверка TLS-сертификата (insecure: true)";
+      const warnTag = element("span", "TLS off", "server-warn-tag");
+      warnTag.title = "Отключена проверка TLS-сертификата (insecure: true)";
+      metaChildren.push(warnTag);
     }
+    const metaNode = children(element("span", undefined, "server-type sub-meta"), ...metaChildren);
+    const flagEl = element("span", code || "—", "server-flag");
     const item = children(
       element("button", undefined, "server-item" + (isSel ? " selected" : "") + (fromSub ? " from-sub" : "")),
-      element("span", flag, "server-flag"),
+      flagEl,
       children(element("span", undefined, "server-info"),
         element("span", p.name, "server-city"),
         metaNode),
@@ -831,16 +858,16 @@ function renderRightSidebar(targetEl) {
       }
       pingServerList(subItems);
     });
-    const renameSubBtn = element("button", "✎", "server-mini-btn");
+    const renameSubBtn = children(element("button", undefined, "server-mini-btn"), srvLineIcon("edit"));
     renameSubBtn.type = "button";
     renameSubBtn.title = "Переименовать подписку";
     renameSubBtn.addEventListener("click", () => renameSubscriptionDialog(sub));
-    const refreshBtn = element("button", "↻", "server-mini-btn" + (isRefreshing ? " is-refreshing" : ""));
+    const refreshBtn = children(element("button", undefined, "server-mini-btn" + (isRefreshing ? " is-refreshing" : "")), srvLineIcon("refresh"));
     refreshBtn.type = "button";
     refreshBtn.title = "Обновить подписку";
     refreshBtn.addEventListener("click", () => refreshSubscription(sub));
     subRefreshBtns.set(sub.id, refreshBtn);
-    const rmSubBtn = element("button", "×", "server-mini-btn del");
+    const rmSubBtn = children(element("button", undefined, "server-mini-btn del"), srvLineIcon("close"));
     rmSubBtn.type = "button";
     rmSubBtn.title = "Удалить подписку и все её серверы";
     rmSubBtn.addEventListener("click", () => confirmAction("Удалить подписку?", sub.name, {action: "remove-subscription", id: sub.id}));
@@ -921,7 +948,7 @@ function servers() {
   searchInput.type = "text";
   searchInput.className = "search-input";
   searchInput.id = "server-search";
-  searchInput.placeholder = "Поиск сервера...";
+  searchInput.placeholder = "Поиск";
   searchInput.setAttribute("aria-label", "Поиск сервера");
   searchInput.autocomplete = "off";
   searchInput.spellcheck = false;
