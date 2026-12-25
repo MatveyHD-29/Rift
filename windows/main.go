@@ -302,22 +302,39 @@ func (app *application) load() error {
 	return nil
 }
 
-func (app *application) save() error {
-	raw, err := json.MarshalIndent(app.state, "", "  ")
-	if err != nil {
-		return err
+type stateWriteHooks struct {
+	beforeCreateTemp func() error
+	onWrite          func(f *os.File, raw []byte) error
+	beforeRename     func(tmpPath, target string) error
+}
+
+func writeStateAtomically(dir string, raw []byte, hooks *stateWriteHooks) error {
+	if hooks != nil && hooks.beforeCreateTemp != nil {
+		if err := hooks.beforeCreateTemp(); err != nil {
+			return err
+		}
 	}
-	file, err := os.CreateTemp(app.dir, "state-*.tmp")
+	file, err := os.CreateTemp(dir, "state-*.tmp")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	_, writeErr := file.Write(raw)
+	var writeErr error
+	if hooks != nil && hooks.onWrite != nil {
+		writeErr = hooks.onWrite(file, raw)
+	} else {
+		_, writeErr = file.Write(raw)
+	}
 	closeErr := file.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
 		return err
 	}
-	target := filepath.Join(app.dir, "state.json")
+	target := filepath.Join(dir, "state.json")
+	if hooks != nil && hooks.beforeRename != nil {
+		if err := hooks.beforeRename(file.Name(), target); err != nil {
+			return err
+		}
+	}
 	var renameErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		if renameErr = os.Rename(file.Name(), target); renameErr == nil {
@@ -326,6 +343,14 @@ func (app *application) save() error {
 		time.Sleep(15 * time.Millisecond)
 	}
 	return renameErr
+}
+
+func (app *application) save() error {
+	raw, err := json.MarshalIndent(app.state, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeStateAtomically(app.dir, raw, nil)
 }
 
 func (app *application) handler() http.Handler {

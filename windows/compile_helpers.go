@@ -5,19 +5,63 @@ import (
 	"strings"
 )
 
-func tuneOutbound(outbound object) {
-	kind := fmt.Sprint(outbound["type"])
-	if !contains([]string{"http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls", "naive"}, kind) {
+func tuneOutbound(outbound object, utlsFingerprint string, tlsFragment bool) {
+	kind := strings.ToLower(fmt.Sprint(outbound["type"]))
+	if contains([]string{"http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls", "naive"}, kind) {
+		if _, set := outbound["tcp_keep_alive"]; !set {
+			outbound["tcp_keep_alive"] = "30s"
+		}
+		if _, set := outbound["tcp_keep_alive_interval"]; !set {
+			outbound["tcp_keep_alive_interval"] = "15s"
+		}
+		if _, set := outbound["connect_timeout"]; !set {
+			if kind == "http" || kind == "anytls" || outbound["detour"] != nil {
+				outbound["connect_timeout"] = "15s"
+			} else {
+				outbound["connect_timeout"] = "10s"
+			}
+		}
+	}
+
+	tls, ok := outbound["tls"].(object)
+	if !ok || tls == nil || tls["enabled"] != true {
 		return
 	}
-	if _, set := outbound["tcp_keep_alive"]; !set {
-		outbound["tcp_keep_alive"] = "30s"
+	if kind == "naive" {
+		delete(tls, "utls")
+		delete(tls, "fragment")
+		delete(tls, "fragment_fallback_delay")
+		return
 	}
-	if _, set := outbound["tcp_keep_alive_interval"]; !set {
-		outbound["tcp_keep_alive_interval"] = "15s"
+	if !contains([]string{"vless", "vmess", "trojan", "http", "anytls"}, kind) {
+		return
 	}
-	if _, set := outbound["connect_timeout"]; !set {
-		outbound["connect_timeout"] = "10s"
+
+	// 4-level uTLS hierarchy:
+	// 1. Explicit fp=none (utls.enabled == false) -> disable uTLS, never override
+	// 2. Profile's own fingerprint -> keep as-is
+	// 3. Global utlsFingerprint setting ("chrome"|"firefox"|"safari"|"off")
+	// 4. Default ("chrome")
+	if existing, hasUTLS := tls["utls"].(object); hasUTLS && existing != nil {
+		if enabled, ok := existing["enabled"].(bool); ok && !enabled {
+			delete(tls, "utls")
+		}
+	} else {
+		fp := strings.ToLower(strings.TrimSpace(utlsFingerprint))
+		if fp == "" {
+			fp = "chrome"
+		}
+		if fp != "off" {
+			tls["utls"] = object{"enabled": true, "fingerprint": fp}
+		}
+	}
+
+	// Optional TLS Fragment (never on Reality)
+	reality, _ := tls["reality"].(object)
+	isReality := reality != nil && reality["enabled"] == true
+	if tlsFragment && !isReality {
+		tls["fragment"] = true
+		tls["fragment_fallback_delay"] = "500ms"
 	}
 }
 

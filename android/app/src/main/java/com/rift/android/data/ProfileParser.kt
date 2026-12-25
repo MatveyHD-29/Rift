@@ -194,8 +194,12 @@ object ProfileParser {
                 val tls = JSONObject().put("enabled", true)
                 val sni = ts.optString("serverName").ifBlank { defaultHost }
                 tls.put("server_name", sni)
-                val fp = ts.optString("fingerprint")
-                if (fp.isNotBlank()) tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+                val fp = ts.optString("fingerprint").trim()
+                if (fp.equals("none", ignoreCase = true)) {
+                    tls.put("utls", JSONObject().put("enabled", false))
+                } else if (fp.isNotBlank()) {
+                    tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+                }
                 val alpn = ts.optJSONArray("alpn")
                 if (alpn != null && alpn.length() > 0) tls.put("alpn", alpn)
                 if (ts.optBoolean("allowInsecure", false)) tls.put("insecure", true)
@@ -292,7 +296,6 @@ object ProfileParser {
                 out.put("type", "http")
                 if (user.isNotEmpty()) out.put("username", user)
                 if (pass.isNotEmpty()) out.put("password", pass)
-                out.put("connect_timeout", "5s")
                 if (scheme == "https") {
                     out.put("tls", buildTls(uri, host, true))
                 }
@@ -364,8 +367,10 @@ object ProfileParser {
         if (sni.isNotEmpty()) tls.put("server_name", sni)
         val insecure = uri.getQueryParameter("allowInsecure") ?: uri.getQueryParameter("insecure") ?: ""
         if (insecure == "1" || insecure.equals("true", true)) tls.put("insecure", true)
-        val fp = uri.getQueryParameter("fp") ?: ""
-        if (fp.isNotEmpty() || isReality) {
+        val fp = (uri.getQueryParameter("fp") ?: "").trim()
+        if (fp.equals("none", ignoreCase = true)) {
+            tls.put("utls", JSONObject().put("enabled", false))
+        } else if (fp.isNotEmpty() || isReality) {
             tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", fp.ifEmpty { "chrome" }))
         }
         val alpn = uri.getQueryParameter("alpn") ?: ""
@@ -423,7 +428,11 @@ object ProfileParser {
         if (json.optString("tls").equals("tls", true)) {
             val tls = JSONObject().put("enabled", true).put("server_name", json.optString("sni").ifBlank { host })
             val fp = json.optString("fp").trim()
-            if (fp.isNotEmpty()) tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+            if (fp.equals("none", ignoreCase = true)) {
+                tls.put("utls", JSONObject().put("enabled", false))
+            } else if (fp.isNotEmpty()) {
+                tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+            }
             val alpn = json.optString("alpn").trim()
             if (alpn.isNotEmpty()) {
                 tls.put("alpn", JSONArray(alpn.split(",").map { it.trim() }.filter { it.isNotEmpty() }))

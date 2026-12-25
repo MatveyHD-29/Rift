@@ -390,6 +390,48 @@ internal fun SettingsScreen(
                     }
                 }
                 HorizontalDivider(color = p.lineSubtle)
+                Text("TLS-отпечаток (uTLS)", fontSize = 13.5.sp, color = p.ink)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "chrome" to "Chrome",
+                        "firefox" to "Firefox",
+                        "safari" to "Safari",
+                        "off" to "Выкл"
+                    ).forEach { (fpKey, fpLabel) ->
+                        val sel = state.utlsFingerprint == fpKey
+                        Surface(
+                            onClick = {
+                                repository.update { it.copy(utlsFingerprint = fpKey) }
+                                onNotify("uTLS: $fpLabel (переподключите VPN)")
+                            },
+                            shape = RoundedCornerShape(RiftRadius.Pill),
+                            color = if (sel) p.navActiveBg else p.panel,
+                            border = BorderStroke(1.dp, if (sel) p.navActiveBorder else p.line)
+                        ) {
+                            Text(
+                                fpLabel,
+                                fontSize = 12.sp,
+                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (sel) p.navActiveInk else p.ink,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text("TLS Fragment", fontSize = 13.5.sp, color = p.ink)
+                        Text("Фрагментация ClientHello для обхода DPI", fontSize = 11.5.sp, color = p.muted)
+                    }
+                    Switch(
+                        checked = state.tlsFragment,
+                        onCheckedChange = { enabled ->
+                            repository.update { it.copy(tlsFragment = enabled) }
+                            onNotify(if (enabled) "TLS Fragment включён (переподключите VPN)" else "TLS Fragment выключен")
+                        }
+                    )
+                }
+                HorizontalDivider(color = p.lineSubtle)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
                         Text("Метод замера пинга", fontSize = 13.5.sp, color = p.ink)

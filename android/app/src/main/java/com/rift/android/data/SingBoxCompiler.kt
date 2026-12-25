@@ -14,11 +14,40 @@ object SingBoxCompiler {
             enabled = true,
             icon = "globe",
             rules = listOf(
-                RuleEntry("GEOSITE", "category-ru", "DIRECT"),
-                RuleEntry("GEOIP", "RU", "DIRECT"),
-                RuleEntry("DOMAIN-SUFFIX", "ru", "DIRECT"),
-                RuleEntry("DOMAIN-SUFFIX", "su", "DIRECT"),
-                RuleEntry("DOMAIN-SUFFIX", "xn--p1ai", "DIRECT")
+                // Госсектор
+                RuleEntry("DOMAIN-SUFFIX", "gosuslugi.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "nalog.gov.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "mos.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "cbr.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "pochta.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "rzd.ru", "DIRECT"),
+                // Банки
+                RuleEntry("DOMAIN-SUFFIX", "sberbank.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "tbank.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "tinkoff.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "vtb.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "alfabank.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "gazprombank.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "raiffeisen.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "sovcombank.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "psbank.ru", "DIRECT"),
+                // Сервисы
+                RuleEntry("DOMAIN-SUFFIX", "yandex.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "ya.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "kinopoisk.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "vk.com", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "vk.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "ok.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "mail.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "ozon.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "wildberries.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "avito.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "2gis.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "mts.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "megafon.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "beeline.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "t2.ru", "DIRECT"),
+                RuleEntry("DOMAIN-SUFFIX", "tele2.ru", "DIRECT")
             )
         )
     )
@@ -232,7 +261,8 @@ object SingBoxCompiler {
         proxyPort: Int,
         apiPort: Int,
         apiSecret: String,
-        cacheDbPath: String
+        cacheDbPath: String,
+        useLocalDirectFallback: Boolean = false
     ): Pair<String, Map<String, String>> {
         val routeLabels = mutableMapOf(
             "direct" to "Напрямую",
@@ -273,7 +303,35 @@ object SingBoxCompiler {
                 if (type in setOf("http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls", "naive")) {
                     if (!ob.has("tcp_keep_alive")) ob.put("tcp_keep_alive", "30s")
                     if (!ob.has("tcp_keep_alive_interval")) ob.put("tcp_keep_alive_interval", "15s")
-                    if (!ob.has("connect_timeout")) ob.put("connect_timeout", "10s")
+                    if (!ob.has("connect_timeout")) {
+                        val timeout = if (type == "http" || type == "anytls" || ob.has("detour")) "15s" else "10s"
+                        ob.put("connect_timeout", timeout)
+                    }
+                }
+                val tls = ob.optJSONObject("tls")
+                if (tls != null && tls.optBoolean("enabled", false)) {
+                    if (type == "naive") {
+                        tls.remove("utls")
+                        tls.remove("fragment")
+                        tls.remove("fragment_fallback_delay")
+                    } else if (type in setOf("vless", "vmess", "trojan", "http", "anytls")) {
+                        val existingUtls = tls.optJSONObject("utls")
+                        if (existingUtls != null) {
+                            if (existingUtls.has("enabled") && !existingUtls.optBoolean("enabled", true)) {
+                                tls.remove("utls")
+                            }
+                        } else {
+                            val fp = state.utlsFingerprint.trim().lowercase().ifEmpty { "chrome" }
+                            if (fp != "off") {
+                                tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+                            }
+                        }
+                        val isReality = tls.optJSONObject("reality")?.optBoolean("enabled", false) == true
+                        if (state.tlsFragment && !isReality) {
+                            tls.put("fragment", true)
+                            tls.put("fragment_fallback_delay", "500ms")
+                        }
+                    }
                 }
                 outbounds.put(ob)
             }
@@ -325,7 +383,7 @@ object SingBoxCompiler {
 
         val useRemoteDns = activeNodeTag.isNotEmpty()
         val dnsServers = JSONArray()
-            .put(buildDirectDnsServer(state.secureDns, "dns-direct"))
+            .put(buildDirectDnsServer(useLocalDirectFallback, "dns-direct"))
         if (useRemoteDns) {
             dnsServers.put(buildRemoteDnsServer(state.secureDns, "dns-remote"))
         }
@@ -377,6 +435,12 @@ object SingBoxCompiler {
         }
 
         val dnsRules = JSONArray()
+        dnsRules.put(
+            JSONObject()
+                .put("query_type", JSONArray().put("AAAA"))
+                .put("action", "predefined")
+                .put("rcode", "NOERROR")
+        )
         if (useRemoteDns && (directDomains.isNotEmpty() || directSuffixes.isNotEmpty() || directKeywords.isNotEmpty())) {
             val dr = JSONObject().put("action", "route").put("server", "dns-direct")
             if (directDomains.isNotEmpty()) dr.put("domain", JSONArray(directDomains))
@@ -433,16 +497,12 @@ object SingBoxCompiler {
         return root.toString(2) to routeLabels
     }
 
-    private fun buildDirectDnsServer(preset: String, tag: String): JSONObject = when (preset) {
-        "cloudflare-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "1.1.1.1").put("server_port", 443).put("path", "/dns-query")
-        "google-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "8.8.8.8").put("server_port", 443).put("path", "/dns-query")
-        "quad9-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "9.9.9.9").put("server_port", 443).put("path", "/dns-query")
-        "adguard-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "94.140.14.14").put("server_port", 443).put("path", "/dns-query")
-        "cloudflare-dot" -> JSONObject().put("type", "tls").put("tag", tag).put("server", "1.1.1.1").put("server_port", 853)
-        "google-dot" -> JSONObject().put("type", "tls").put("tag", tag).put("server", "8.8.8.8").put("server_port", 853)
-        "udp" -> JSONObject().put("type", "udp").put("tag", tag).put("server", "77.88.8.8").put("server_port", 53)
-        else -> JSONObject().put("type", "udp").put("tag", tag).put("server", "77.88.8.8").put("server_port", 53)
-    }
+    private fun buildDirectDnsServer(useLocalFallback: Boolean, tag: String): JSONObject =
+        if (useLocalFallback) {
+            JSONObject().put("type", "local").put("tag", tag)
+        } else {
+            JSONObject().put("type", "udp").put("tag", tag).put("server", "77.88.8.8").put("server_port", 53)
+        }
 
     private fun buildRemoteDnsServer(preset: String, tag: String): JSONObject = when (preset) {
         "google-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "8.8.8.8").put("server_port", 443).put("path", "/dns-query").put("detour", "proxy")

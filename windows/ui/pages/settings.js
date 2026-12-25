@@ -10,6 +10,9 @@ function settings() {
       debugLog: Boolean(s.debugLog),
       dnsStrategy: s.dnsStrategy || "prefer_ipv4",
       secureDns: s.secureDns || "auto",
+      utlsFingerprint: s.utlsFingerprint || "chrome",
+      tlsFragment: Boolean(s.tlsFragment),
+      strictRoute: Boolean(s.strictRoute),
       tunStack: s.tunStack || "mixed",
       tunMtu: Number(s.tunMtu) || 1400,
       ...patch
@@ -34,6 +37,19 @@ function settings() {
     s.dnsStrategy || "prefer_ipv4",
     value => savePerf({dnsStrategy: value})
   );
+  const utlsFp = select(
+    {chrome: "Chrome (по умолчанию)", firefox: "Firefox", safari: "Safari", off: "Выключен (off)"},
+    s.utlsFingerprint || "chrome",
+    value => savePerf({utlsFingerprint: value})
+  );
+  const tlsFragment = element("input");
+  tlsFragment.type = "checkbox";
+  tlsFragment.checked = Boolean(s.tlsFragment);
+  tlsFragment.addEventListener("change", () => savePerf({tlsFragment: tlsFragment.checked}));
+  const strictRoute = element("input");
+  strictRoute.type = "checkbox";
+  strictRoute.checked = Boolean(s.strictRoute);
+  strictRoute.addEventListener("change", () => savePerf({strictRoute: strictRoute.checked}));
   const debugLog = element("input");
   debugLog.type = "checkbox";
   debugLog.checked = Boolean(s.debugLog);
@@ -140,6 +156,9 @@ function settings() {
     setting("Запасной сервер (автопереключение при сбое)", fallbackSelect),
     setting("Защищённый DNS (DoH / DoT)", secureDns),
     setting("Стратегия DNS", dnsStrategy),
+    setting("TLS-отпечаток (uTLS)", utlsFp),
+    setting("TLS Fragment (обход DPI для TLS)", tlsFragment),
+    setting("Строгая маршрутизация TUN (strictRoute)", strictRoute),
     setting("Стек TUN", tunStack),
     setting("MTU для TUN", tunMtu),
     setting("Подробный debug-журнал ядра (снижает скорость)", debugLog),

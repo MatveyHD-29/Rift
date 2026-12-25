@@ -501,6 +501,8 @@ class AppRepository(private val context: Context) {
             .put("appIcon", s.appIcon)
             .put("speedUnit", s.speedUnit)
             .put("secureDns", s.secureDns)
+            .put("utlsFingerprint", s.utlsFingerprint)
+            .put("tlsFragment", s.tlsFragment)
             .put("subUpdateHours", s.subUpdateHours)
         val androidObj = JSONObject()
             .put("pingMode", s.pingMode)
@@ -628,6 +630,14 @@ class AppRepository(private val context: Context) {
                     appIcon = pickStr("appIcon", s.appIcon),
                     speedUnit = pickStr("speedUnit", s.speedUnit),
                     secureDns = pickStr("secureDns", s.secureDns),
+                    utlsFingerprint = pickStr("utlsFingerprint", s.utlsFingerprint).lowercase().let {
+                        if (it in setOf("chrome", "firefox", "safari", "off")) it else s.utlsFingerprint
+                    },
+                    tlsFragment = when {
+                        settingsObj?.has("tlsFragment") == true -> settingsObj.optBoolean("tlsFragment")
+                        root.has("tlsFragment") -> root.optBoolean("tlsFragment")
+                        else -> s.tlsFragment
+                    },
                     subUpdateHours = when {
                         settingsObj?.has("subUpdateHours") == true -> settingsObj.optInt("subUpdateHours")
                         root.has("subUpdateHours") -> root.optInt("subUpdateHours")
@@ -792,6 +802,10 @@ class AppRepository(private val context: Context) {
                 appIcon = root.optString("appIcon", "dark"),
                 speedUnit = root.optString("speedUnit", "bytes").let { if (it == "bits") "bits" else "bytes" },
                 secureDns = root.optString("secureDns", "auto").ifBlank { "auto" },
+                utlsFingerprint = root.optString("utlsFingerprint", "chrome").lowercase().let {
+                    if (it in setOf("chrome", "firefox", "safari", "off")) it else "chrome"
+                },
+                tlsFragment = root.optBoolean("tlsFragment", false),
                 pingMode = root.optString("pingMode", "tcp").let { if (it == "urltest") "urltest" else "tcp" },
                 subUpdateHours = root.optInt("subUpdateHours", 0),
                 appFilterMode = root.optString("appFilterMode", "all"),
@@ -810,6 +824,8 @@ class AppRepository(private val context: Context) {
             .put("appIcon", s.appIcon)
             .put("speedUnit", s.speedUnit)
             .put("secureDns", s.secureDns)
+            .put("utlsFingerprint", s.utlsFingerprint)
+            .put("tlsFragment", s.tlsFragment)
             .put("pingMode", s.pingMode)
             .put("subUpdateHours", s.subUpdateHours)
             .put("appFilterMode", s.appFilterMode)

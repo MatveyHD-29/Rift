@@ -269,7 +269,10 @@ func tlsConfig(query url.Values, host string, enabled bool) object {
 	if alpn := query.Get("alpn"); alpn != "" {
 		tls["alpn"] = strings.Split(alpn, ",")
 	}
-	if fingerprint := query.Get("fp"); fingerprint != "" || security == "reality" {
+	fingerprint := strings.TrimSpace(query.Get("fp"))
+	if strings.EqualFold(fingerprint, "none") {
+		tls["utls"] = object{"enabled": false}
+	} else if fingerprint != "" || security == "reality" {
 		if fingerprint == "" {
 			fingerprint = "chrome"
 		}

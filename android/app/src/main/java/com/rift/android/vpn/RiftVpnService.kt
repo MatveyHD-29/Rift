@@ -280,7 +280,10 @@ class RiftVpnService : VpnService() {
                 val cacheDbFile = File(filesDir, "cache.db")
                 listOf("", "-wal", "-shm").forEach { runCatching { File(cacheDbFile.absolutePath + it).delete() } }
                 val cacheDb = cacheDbFile.absolutePath
-                val (configJson, compiledLabels) = SingBoxCompiler.compileSingBoxConfig(state, proxyPort, apiPort, apiSecret, cacheDb)
+                val directDnsOk = withContext(Dispatchers.IO) { probeUdpDnsReachable("77.88.8.8", 53, 400) }
+                val (configJson, compiledLabels) = SingBoxCompiler.compileSingBoxConfig(
+                    state, proxyPort, apiPort, apiSecret, cacheDb, useLocalDirectFallback = !directDnsOk
+                )
                 routeLabels = compiledLabels
                 val configFile = File(filesDir, "sing-box-config.json")
                 configFile.writeText(configJson)
@@ -341,6 +344,8 @@ class RiftVpnService : VpnService() {
                     .setMtu(1400)
                     .addAddress("10.10.10.2", 30)
                     .addRoute("0.0.0.0", 0)
+                    .addAddress("fdfe:dcba:9876::1", 126)
+                    .addRoute("::", 0)
                     .addDnsServer("1.1.1.1")
                     .addDnsServer("8.8.8.8")
 
@@ -927,5 +932,23 @@ class RiftVpnService : VpnService() {
             )
             .setOngoing(true)
             .build()
+    }
+
+    private fun probeUdpDnsReachable(host: String, port: Int, timeoutMs: Int): Boolean {
+        return runCatching {
+            java.net.DatagramSocket().use { sock ->
+                sock.soTimeout = timeoutMs
+                val query = byteArrayOf(
+                    0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                    0x00, 0x00, 0x02, 0x00, 0x01
+                )
+                val addr = java.net.InetAddress.getByName(host)
+                sock.send(java.net.DatagramPacket(query, query.size, addr, port))
+                val resp = ByteArray(64)
+                val pkt = java.net.DatagramPacket(resp, resp.size)
+                sock.receive(pkt)
+                pkt.length >= 12
+            }
+        }.getOrDefault(false)
     }
 }

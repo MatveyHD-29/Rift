@@ -33,7 +33,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		if fmt.Sprint(outbound["type"]) == "wireguard" {
 			endpoints = append(endpoints, wireguardEndpoint(tag, outbound))
 		} else {
-			tuneOutbound(outbound)
+			tuneOutbound(outbound, s.UTLSFingerprint, s.TLSFragment)
 			outbounds = append(outbounds, outbound)
 		}
 		result.RouteLabels[tag] = p.Name
@@ -91,15 +91,22 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	}
 	outbounds = append(outbounds, proxyOutbound)
 
-	// Compile DNS (Secure DNS DoH/DoT by default)
+	// Compile DNS (Secure DNS DoH/DoT for remote; fast local/UDP with fallback for direct)
 	dnsStrategy := s.DNSStrategy
 	if dnsStrategy == "" || (selectedIsHTTP && s.Capture == "tun") {
 		dnsStrategy = "ipv4_only"
 	}
+	useLocalDirectFallback := false
+	if s.Capture == "tun" && secret != "preview" {
+		useLocalDirectFallback = !probeDirectDNS("77.88.8.8:53", 400*time.Millisecond)
+	}
 	dnsServers := []object{
-		secureDirectDNSServer(s.SecureDNS, "dns-direct"),
+		secureDirectDNSServer(s.Capture, useLocalDirectFallback, "dns-direct"),
 	}
 	dnsRules := []object{}
+	if dnsStrategy == "ipv4_only" {
+		dnsRules = append(dnsRules, object{"query_type": []string{"AAAA"}, "action": "predefined", "rcode": "NOERROR"})
+	}
 	dnsFinal := "dns-direct"
 
 	if selected != "" {
@@ -312,7 +319,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 			"address":               tunAddr,
 			"mtu":                   mtu,
 			"auto_route":            true,
-			"strict_route":          false,
+			"strict_route":          s.StrictRoute,
 			"stack":                 stack,
 			"route_exclude_address": excludeRoutes,
 		}
@@ -360,25 +367,33 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	return result
 }
 
-func secureDirectDNSServer(preset, tag string) object {
-	switch preset {
-	case "cloudflare-doh":
-		return object{"type": "https", "tag": tag, "server": "1.1.1.1", "server_port": 443, "path": "/dns-query"}
-	case "google-doh":
-		return object{"type": "https", "tag": tag, "server": "8.8.8.8", "server_port": 443, "path": "/dns-query"}
-	case "quad9-doh":
-		return object{"type": "https", "tag": tag, "server": "9.9.9.9", "server_port": 443, "path": "/dns-query"}
-	case "adguard-doh":
-		return object{"type": "https", "tag": tag, "server": "94.140.14.14", "server_port": 443, "path": "/dns-query"}
-	case "cloudflare-dot":
-		return object{"type": "tls", "tag": tag, "server": "1.1.1.1", "server_port": 853}
-	case "google-dot":
-		return object{"type": "tls", "tag": tag, "server": "8.8.8.8", "server_port": 853}
-	case "udp":
-		return object{"type": "udp", "tag": tag, "server": "77.88.8.8", "server_port": 53}
-	default:
-		return object{"type": "udp", "tag": tag, "server": "77.88.8.8", "server_port": 53}
+var probeDirectDNS = defaultProbeDirectDNS
+
+func defaultProbeDirectDNS(addr string, timeout time.Duration) bool {
+	conn, err := net.DialTimeout("udp4", addr, timeout)
+	if err != nil {
+		return false
 	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	// Minimal DNS query for "." NS to verify UDP/53 is not blackholed by ISP/firewall
+	query := []byte{
+		0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x02, 0x00, 0x01,
+	}
+	if _, err := conn.Write(query); err != nil {
+		return false
+	}
+	buf := make([]byte, 64)
+	n, err := conn.Read(buf)
+	return err == nil && n >= 12
+}
+
+func secureDirectDNSServer(capture string, useLocalFallback bool, tag string) object {
+	if capture != "tun" || useLocalFallback {
+		return object{"type": "local", "tag": tag}
+	}
+	return object{"type": "udp", "tag": tag, "server": "77.88.8.8", "server_port": 53}
 }
 
 func secureRemoteDNSServer(preset, tag string) object {

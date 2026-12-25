@@ -10,12 +10,14 @@ import (
 const backupSchemaVersion = 2
 
 type backupSettingsV2 struct {
-	Mode           string `json:"mode,omitempty"`
-	Theme          string `json:"theme,omitempty"`
-	AppIcon        string `json:"appIcon,omitempty"`
-	SpeedUnit      string `json:"speedUnit,omitempty"`
-	SecureDNS      string `json:"secureDns,omitempty"`
-	SubUpdateHours int    `json:"subUpdateHours,omitempty"`
+	Mode            string `json:"mode,omitempty"`
+	Theme           string `json:"theme,omitempty"`
+	AppIcon         string `json:"appIcon,omitempty"`
+	SpeedUnit       string `json:"speedUnit,omitempty"`
+	SecureDNS       string `json:"secureDns,omitempty"`
+	UTLSFingerprint string `json:"utlsFingerprint,omitempty"`
+	TLSFragment     bool   `json:"tlsFragment,omitempty"`
+	SubUpdateHours  int    `json:"subUpdateHours,omitempty"`
 }
 
 type backupWindowsV2 struct {
@@ -24,6 +26,7 @@ type backupWindowsV2 struct {
 	DNSStrategy string `json:"dnsStrategy,omitempty"`
 	TUNStack    string `json:"tunStack,omitempty"`
 	TUNMTU      int    `json:"tunMtu,omitempty"`
+	StrictRoute bool   `json:"strictRoute,omitempty"`
 	AutoStart   bool   `json:"autoStart,omitempty"`
 }
 
@@ -58,11 +61,13 @@ func (app *application) exportBackupJSON() ([]byte, error) {
 		Subscriptions:   s.Subscriptions,
 		Routing:         s.Routing,
 		Settings: backupSettingsV2{
-			Mode:           s.Mode,
-			Theme:          s.Theme,
-			AppIcon:        s.AppIcon,
-			SecureDNS:      s.SecureDNS,
-			SubUpdateHours: s.SubUpdateHours,
+			Mode:            s.Mode,
+			Theme:           s.Theme,
+			AppIcon:         s.AppIcon,
+			SecureDNS:       s.SecureDNS,
+			UTLSFingerprint: s.UTLSFingerprint,
+			TLSFragment:     s.TLSFragment,
+			SubUpdateHours:  s.SubUpdateHours,
 		},
 		Windows: backupWindowsV2{
 			Capture:     s.Capture,
@@ -70,6 +75,7 @@ func (app *application) exportBackupJSON() ([]byte, error) {
 			DNSStrategy: s.DNSStrategy,
 			TUNStack:    s.TUNStack,
 			TUNMTU:      s.TUNMTU,
+			StrictRoute: s.StrictRoute,
 			AutoStart:   s.AutoStart,
 		},
 	}
@@ -268,6 +274,24 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 	}
 	if hasKey("secureDns") && contains([]string{"auto", "cloudflare-doh", "google-doh", "quad9-doh", "adguard-doh", "cloudflare-dot", "google-dot", "udp"}, secureDNS) {
 		app.state.SecureDNS = secureDNS
+	}
+
+	utlsFP := settingsV2.UTLSFingerprint
+	if _, ok := settingsMap["utlsFingerprint"]; !ok {
+		utlsFP = winState.UTLSFingerprint
+	}
+	if hasKey("utlsFingerprint") && contains([]string{"", "chrome", "firefox", "safari", "off"}, strings.ToLower(strings.TrimSpace(utlsFP))) {
+		app.state.UTLSFingerprint = strings.ToLower(strings.TrimSpace(utlsFP))
+	}
+	if _, ok := settingsMap["tlsFragment"]; ok {
+		app.state.TLSFragment = settingsV2.TLSFragment
+	} else if _, ok := payload["tlsFragment"]; ok {
+		app.state.TLSFragment = winState.TLSFragment
+	}
+	if _, ok := windowsMap["strictRoute"]; ok {
+		app.state.StrictRoute = windowsV2.StrictRoute
+	} else if _, ok := payload["strictRoute"]; ok {
+		app.state.StrictRoute = winState.StrictRoute
 	}
 
 	if _, ok := windowsMap["tunStack"]; ok {

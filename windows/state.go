@@ -11,6 +11,9 @@ type state struct {
 	DebugLog               bool           `json:"debugLog,omitempty"`
 	DNSStrategy            string         `json:"dnsStrategy,omitempty"`
 	SecureDNS              string         `json:"secureDns,omitempty"`
+	UTLSFingerprint        string         `json:"utlsFingerprint,omitempty"`
+	TLSFragment            bool           `json:"tlsFragment,omitempty"`
+	StrictRoute            bool           `json:"strictRoute,omitempty"`
 	TUNStack               string         `json:"tunStack,omitempty"`
 	TUNMTU                 int            `json:"tunMtu,omitempty"`
 	WindowWidth            int            `json:"windowWidth,omitempty"`

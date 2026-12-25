@@ -15,11 +15,14 @@ import (
 )
 
 type perfEdit struct {
-	DebugLog    bool   `json:"debugLog"`
-	DNSStrategy string `json:"dnsStrategy"`
-	SecureDNS   string `json:"secureDns"`
-	TUNStack    string `json:"tunStack"`
-	TUNMTU      int    `json:"tunMtu"`
+	DebugLog        bool   `json:"debugLog"`
+	DNSStrategy     string `json:"dnsStrategy"`
+	SecureDNS       string `json:"secureDns"`
+	UTLSFingerprint string `json:"utlsFingerprint"`
+	TLSFragment     bool   `json:"tlsFragment"`
+	StrictRoute     bool   `json:"strictRoute"`
+	TUNStack        string `json:"tunStack"`
+	TUNMTU          int    `json:"tunMtu"`
 }
 
 type ruleGroupInput struct {
@@ -648,6 +651,10 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if input.Perf.SecureDNS != "" && !contains([]string{"auto", "cloudflare-doh", "google-doh", "quad9-doh", "adguard-doh", "cloudflare-dot", "google-dot", "udp"}, input.Perf.SecureDNS) {
 			return nil, fmt.Errorf("некорректный режим защищённого DNS")
 		}
+		utlsFP := strings.ToLower(strings.TrimSpace(input.Perf.UTLSFingerprint))
+		if utlsFP != "" && !contains([]string{"chrome", "firefox", "safari", "off"}, utlsFP) {
+			return nil, fmt.Errorf("некорректный uTLS fingerprint")
+		}
 		if input.Perf.TUNStack != "" && !contains([]string{"mixed", "system", "gvisor"}, input.Perf.TUNStack) {
 			return nil, fmt.Errorf("некорректный стек TUN")
 		}
@@ -659,6 +666,9 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if input.Perf.SecureDNS != "" {
 			app.state.SecureDNS = input.Perf.SecureDNS
 		}
+		app.state.UTLSFingerprint = utlsFP
+		app.state.TLSFragment = input.Perf.TLSFragment
+		app.state.StrictRoute = input.Perf.StrictRoute
 		app.state.TUNStack = input.Perf.TUNStack
 		app.state.TUNMTU = input.Perf.TUNMTU
 	case "profile":

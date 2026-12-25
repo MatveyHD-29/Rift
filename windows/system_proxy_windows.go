@@ -24,11 +24,34 @@ type proxyValue struct {
 }
 
 type proxyLease struct {
-	Endpoint string
-	Server   proxyValue
-	Enabled  proxyValue
-	Override proxyValue
+	Endpoint   string
+	Server     proxyValue
+	Enabled    proxyValue
+	Override   proxyValue
+	AutoConfig proxyValue
 }
+
+type proxyRegStore interface {
+	read(name string) (proxyValue, error)
+	write(name string, value proxyValue) error
+	setRunOnce(enabled bool)
+	notifyChange()
+}
+
+type winProxyRegStore struct {
+	key syscall.Handle
+}
+
+func (s *winProxyRegStore) read(name string) (proxyValue, error) {
+	return readProxyValue(s.key, name)
+}
+
+func (s *winProxyRegStore) write(name string, value proxyValue) error {
+	return writeProxyValue(s.key, name, value)
+}
+
+func (s *winProxyRegStore) setRunOnce(enabled bool) { setProxyRecoveryRunOnce(enabled) }
+func (s *winProxyRegStore) notifyChange()           { notifyProxyChange() }
 
 func regStringValue(text string) proxyValue {
 	chars, _ := syscall.UTF16FromString(text)
@@ -95,49 +118,72 @@ func activateSystemProxy(dir, endpoint string) (func(), error) {
 		return nil, err
 	}
 	defer syscall.RegCloseKey(key)
-	server, serverErr := readProxyValue(key, "ProxyServer")
-	enabled, enabledErr := readProxyValue(key, "ProxyEnable")
-	override, overrideErr := readProxyValue(key, "ProxyOverride")
-	pac, pacErr := readProxyValue(key, "AutoConfigURL")
-	if err := errors.Join(serverErr, enabledErr, overrideErr, pacErr); err != nil {
+	store := &winProxyRegStore{key: key}
+	if err := activateSystemProxyWithStore(dir, endpoint, store); err != nil {
 		return nil, err
 	}
-	if (enabled.Kind != 0 && (enabled.Kind != syscall.REG_DWORD || !bytes.Equal(enabled.Data, []byte{0, 0, 0, 0}))) ||
-		len(bytes.Trim(pac.Data, "\x00")) != 0 {
-		return nil, fmt.Errorf("в Windows уже настроен прокси или сценарий PAC. Используйте TUN или локальный прокси")
-	}
-	lease := proxyLease{endpoint, server, enabled, override}
-	path := filepath.Join(dir, "system-proxy.json")
-	raw, err := json.Marshal(lease)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		return nil, err
-	}
-	release := func() {
+	return func() {
 		if err := recoverSystemProxy(dir); err != nil {
 			log.Printf("не удалось восстановить параметры системного прокси: %v", err)
 		}
+	}, nil
+}
+
+func activateSystemProxyWithStore(dir, endpoint string, store proxyRegStore) error {
+	server, serverErr := store.read("ProxyServer")
+	enabled, enabledErr := store.read("ProxyEnable")
+	override, overrideErr := store.read("ProxyOverride")
+	pac, pacErr := store.read("AutoConfigURL")
+	if err := errors.Join(serverErr, enabledErr, overrideErr, pacErr); err != nil {
+		return err
 	}
-	if err := writeProxyValue(key, "ProxyServer", lease.serverValue()); err != nil {
-		release()
-		return nil, err
+	if (enabled.Kind != 0 && (enabled.Kind != syscall.REG_DWORD || !bytes.Equal(enabled.Data, []byte{0, 0, 0, 0}))) ||
+		len(bytes.Trim(pac.Data, "\x00")) != 0 {
+		return fmt.Errorf("в Windows уже настроен прокси или сценарий PAC. Используйте TUN или локальный прокси")
 	}
-	if err := writeProxyValue(key, "ProxyOverride", regStringValue(defaultProxyOverride)); err != nil {
-		release()
-		return nil, err
+	lease := proxyLease{Endpoint: endpoint, Server: server, Enabled: enabled, Override: override, AutoConfig: pac}
+	path := filepath.Join(dir, "system-proxy.json")
+	raw, err := json.Marshal(lease)
+	if err != nil {
+		return err
 	}
-	if err := writeProxyValue(key, "ProxyEnable", proxyEnabled); err != nil {
-		release()
-		return nil, err
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		return err
 	}
-	setProxyRecoveryRunOnce(true)
-	notifyProxyChange()
-	return release, nil
+	rollback := func() {
+		_ = recoverSystemProxyWithStore(dir, store)
+	}
+	if err := store.write("ProxyServer", lease.serverValue()); err != nil {
+		rollback()
+		return err
+	}
+	if err := store.write("ProxyOverride", regStringValue(defaultProxyOverride)); err != nil {
+		rollback()
+		return err
+	}
+	if err := store.write("ProxyEnable", proxyEnabled); err != nil {
+		rollback()
+		return err
+	}
+	store.setRunOnce(true)
+	store.notifyChange()
+	return nil
 }
 
 func recoverSystemProxy(dir string) error {
+	path := filepath.Join(dir, "system-proxy.json")
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	key, err := proxySettings()
+	if err != nil {
+		return err
+	}
+	defer syscall.RegCloseKey(key)
+	return recoverSystemProxyWithStore(dir, &winProxyRegStore{key: key})
+}
+
+func recoverSystemProxyWithStore(dir string, store proxyRegStore) error {
 	path := filepath.Join(dir, "system-proxy.json")
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -153,29 +199,27 @@ func recoverSystemProxy(dir string) error {
 	if !strings.HasPrefix(lease.Endpoint, "127.0.0.1:") {
 		return fmt.Errorf("некорректная запись о системном прокси")
 	}
-	key, err := proxySettings()
-	if err != nil {
-		return err
-	}
-	defer syscall.RegCloseKey(key)
-	current, err := readProxyValue(key, "ProxyServer")
+	current, err := store.read("ProxyServer")
 	if err != nil {
 		return err
 	}
 	owned := lease.serverValue()
 	if current.Kind == owned.Kind && bytes.Equal(current.Data, owned.Data) {
-		if err := writeProxyValue(key, "ProxyEnable", lease.Enabled); err != nil {
+		if err := store.write("ProxyEnable", lease.Enabled); err != nil {
 			return err
 		}
-		if err := writeProxyValue(key, "ProxyServer", lease.Server); err != nil {
+		if err := store.write("ProxyServer", lease.Server); err != nil {
 			return err
 		}
-		if err := writeProxyValue(key, "ProxyOverride", lease.Override); err != nil {
+		if err := store.write("ProxyOverride", lease.Override); err != nil {
 			return err
 		}
-		notifyProxyChange()
+		if err := store.write("AutoConfigURL", lease.AutoConfig); err != nil {
+			return err
+		}
+		store.notifyChange()
 	}
-	setProxyRecoveryRunOnce(false)
+	store.setRunOnce(false)
 	return os.Remove(path)
 }
 
