@@ -147,7 +147,7 @@ function buildRoutingDiagram(groups) {
   const shown = (groups || []).slice(0, 5);
   const nodes = [
     ...shown,
-    {name: "Остальной трафик", policy: finalPol === "PROXY" ? "VPN · PROXY" : finalPol, enabled: true, isDefault: true}
+    {name: "Остальной трафик", policy: finalPol === "PROXY" ? "PROXY" : finalPol, enabled: true, isDefault: true}
   ];
   const height = Math.max(150, nodes.length * 44 + 24);
   const midY = Math.round(height / 2);
@@ -157,15 +157,17 @@ function buildRoutingDiagram(groups) {
   svg.setAttribute("viewBox", `0 0 720 ${height}`);
   const running = Boolean(current.running);
   const dark = document.documentElement.dataset.theme === "dark";
-  const boxFill = dark ? "#131720" : "#f7f8fb";
-  const boxStroke = dark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.12)";
-  const txtMain = dark ? "#f3f5f8" : "#0f172a";
-  const txtSub = dark ? "#adb6c8" : "#566074";
-  const coreFill = dark ? "#f4f5f7" : "#111318";
-  const coreTxt = dark ? "#0a0b0e" : "#ffffff";
-  const coreSubTxt = dark ? "#566074" : "#9ca3af";
+  const boxFill = dark ? "#141415" : "#fafafa";
+  const boxStroke = dark ? "rgba(237, 237, 237, 0.10)" : "rgba(23, 23, 23, 0.10)";
+  const txtMain = dark ? "#ededed" : "#171717";
+  const txtSub = dark ? "#85858b" : "#737373";
+  const coreFill = dark ? "#232325" : "#171717";
+  const coreStroke = dark ? "rgba(237, 237, 237, 0.16)" : "rgba(23, 23, 23, 0.16)";
+  const coreTxt = dark ? "#ededed" : "#fafafa";
+  const coreSubTxt = dark ? "#85858b" : "#a1a1a6";
   const accent = dark ? "#3b82f6" : "#2563eb";
-  const directColor = dark ? "#6b7280" : "#848e9f";
+  const directColor = dark ? "#85858b" : "#737373";
+  const rejectColor = dark ? "#e5484d" : "#dc2626";
 
   const mk = (tag, attrs, text) => {
     const el = document.createElementNS(ns, tag);
@@ -177,7 +179,7 @@ function buildRoutingDiagram(groups) {
   // Input arc
   const inPath = mk("path", {
     class: "route-arc " + (running ? "active-blue" : "inactive"),
-    d: `M 116 ${midY} C 168 ${midY}, 190 ${midY}, 240 ${midY}`
+    d: `M 124 ${midY} C 172 ${midY}, 192 ${midY}, 240 ${midY}`
   });
   svg.append(inPath);
 
@@ -185,12 +187,14 @@ function buildRoutingDiagram(groups) {
 
   nodes.forEach((g, idx) => {
     const y = 26 + idx * 44;
-    const isDirect = String(g.policy).toUpperCase() === "DIRECT";
-    const active = running && g.enabled;
+    const pol = String(g.policy).toUpperCase();
+    const isDirect = pol === "DIRECT";
+    const isReject = pol === "REJECT" || pol === "REJECT-DROP";
+    const active = running && g.enabled && !isReject;
     const cls = !active ? "inactive" : (isDirect ? "active-direct" : "active-blue");
     const arcPath = mk("path", {
       class: "route-arc " + cls,
-      d: `M 352 ${midY} C 425 ${midY}, 440 ${y}, 500 ${y}`
+      d: `M 352 ${midY} C 425 ${midY}, 440 ${y}, 492 ${y}`
     });
     svg.append(arcPath);
     pulseSpecs.push({path: arcPath, active, direct: isDirect, speed: 0.0055, t: ((idx + 1) * 0.19) % 1});
@@ -202,34 +206,37 @@ function buildRoutingDiagram(groups) {
 
   nodes.forEach((g, idx) => {
     const y = 26 + idx * 44;
-    const isDirect = String(g.policy).toUpperCase() === "DIRECT";
-    const grp = mk("g", {transform: `translate(500, ${y - 17})`, opacity: g.enabled ? "1" : "0.45"});
+    const pol = String(g.policy).toUpperCase();
+    const isDirect = pol === "DIRECT";
+    const isReject = pol === "REJECT" || pol === "REJECT-DROP";
+    const dotFill = isReject ? rejectColor : (isDirect ? directColor : accent);
+    const grp = mk("g", {transform: `translate(492, ${y - 16})`, opacity: g.enabled ? "1" : "0.45"});
     grp.append(
-      mk("rect", {width: 212, height: 34, rx: 17, fill: boxFill, stroke: g.isDefault ? accent : boxStroke, "stroke-width": 1}),
-      mk("circle", {cx: 16, cy: 17, r: 4.5, fill: isDirect ? directColor : accent}),
-      mk("text", {x: 28, y: 21, "font-size": 12, "font-weight": 500, fill: txtMain}, g.name.slice(0, 16)),
-      mk("text", {x: 200, y: 21, "text-anchor": "end", "font-size": 11, fill: txtSub}, String(g.policy).slice(0, 14))
+      mk("rect", {width: 220, height: 32, rx: 8, fill: boxFill, stroke: g.isDefault ? coreStroke : boxStroke, "stroke-width": 1}),
+      mk("circle", {cx: 14, cy: 16, r: 3.5, fill: dotFill}),
+      mk("text", {x: 26, y: 20, "font-size": 12.5, "font-weight": 500, fill: txtMain}, g.name.slice(0, 17)),
+      mk("text", {x: 208, y: 20, "text-anchor": "end", "font-size": 11, "font-family": "var(--font-mono)", fill: txtSub}, String(g.policy).slice(0, 14))
     );
     svg.append(grp);
   });
 
   // Source box
-  const src = mk("g", {transform: `translate(6, ${midY - 25})`});
+  const src = mk("g", {transform: `translate(8, ${midY - 24})`});
   src.append(
-    mk("rect", {width: 110, height: 50, rx: 14, fill: boxFill, stroke: boxStroke, "stroke-width": 1}),
-    mk("text", {x: 55, y: 22, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: txtMain}, "Устройство"),
-    mk("text", {x: 55, y: 38, "text-anchor": "middle", "font-size": 11, fill: txtSub}, "Весь трафик")
+    mk("rect", {width: 116, height: 48, rx: 10, fill: boxFill, stroke: boxStroke, "stroke-width": 1}),
+    mk("text", {x: 58, y: 21, "text-anchor": "middle", "font-size": 12.5, "font-weight": 500, fill: txtMain}, "Устройство"),
+    mk("text", {x: 58, y: 37, "text-anchor": "middle", "font-size": 11, fill: txtSub}, "Весь трафик")
   );
   svg.append(src);
 
   // Core box
-  const core = mk("g", {transform: `translate(240, ${midY - 32})`});
+  const core = mk("g", {transform: `translate(240, ${midY - 30})`});
   core.append(
-    mk("rect", {width: 112, height: 64, rx: 18, fill: coreFill}),
-    mk("circle", {cx: 56, cy: 22, r: 9, fill: "none", stroke: accent, "stroke-width": 1.5, "stroke-dasharray": "3 2"}),
-    mk("circle", {cx: 56, cy: 22, r: 3.2, fill: accent}),
-    mk("text", {x: 56, y: 46, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: coreTxt}, "Rift"),
-    mk("text", {x: 56, y: 58, "text-anchor": "middle", "font-size": 10, fill: coreSubTxt}, "sing-box")
+    mk("rect", {width: 112, height: 60, rx: 12, fill: coreFill, stroke: coreStroke, "stroke-width": 1}),
+    mk("circle", {cx: 56, cy: 20, r: 7, fill: "none", stroke: accent, "stroke-width": 1.5, "stroke-dasharray": "3 2"}),
+    mk("circle", {cx: 56, cy: 20, r: 2.5, fill: accent}),
+    mk("text", {x: 56, y: 42, "text-anchor": "middle", "font-size": 12.5, "font-weight": 500, fill: coreTxt}, "Rift"),
+    mk("text", {x: 56, y: 54, "text-anchor": "middle", "font-size": 10.5, "font-family": "var(--font-mono)", fill: coreSubTxt}, "sing-box")
   );
   svg.append(core);
 
@@ -267,8 +274,9 @@ function buildRoutingDiagram(groups) {
   }
 
   const legend = children(element("div", undefined, "diagram-legend"),
-    children(element("span", undefined, "legend-item"), element("span", undefined, "legend-dot blue"), document.createTextNode("Туннель / Прокси")),
-    children(element("span", undefined, "legend-item"), element("span", undefined, "legend-dot gray"), document.createTextNode("Напрямую")));
+    children(element("span", undefined, "legend-item"), element("span", undefined, "legend-dot blue"), document.createTextNode("Туннель")),
+    children(element("span", undefined, "legend-item"), element("span", undefined, "legend-dot gray"), document.createTextNode("Напрямую")),
+    children(element("span", undefined, "legend-item"), element("span", undefined, "legend-dot red"), document.createTextNode("Блокировка")));
   return children(element("section", undefined, "diagram-panel"),
     children(element("div", undefined, "diagram-head"), element("span", "Схема разделения трафика", "diagram-label"), legend),
     svg);
@@ -312,11 +320,13 @@ function routing() {
       }, 450);
       toggleDebounceTimers.set(g.name, timer);
     });
+    const delGroupBtn = children(button("", () => run({action: "delete-rule-group", name: g.name}, "Группа удалена"), "icon rg-del-btn"), srvLineIcon("close"));
+    delGroupBtn.title = "Удалить группу";
     const actions = children(element("div", undefined, "actions"),
       polSel,
       button("+ Правило", () => manualRuleDialog(g)),
       button("Изменить", () => ruleGroupDialog(g)),
-      button("×", () => run({action: "delete-rule-group", name: g.name}, "Группа удалена"), "icon"),
+      delGroupBtn,
       toggle);
     card.append(children(element("div", undefined, "rg-head"), title, actions));
     if (isOpen) {
@@ -368,7 +378,7 @@ function routing() {
     button("+ Реклама", () => run({action: "apply-rule-preset", value: "ads"}, res => res.reloaded ? "Пресет «Реклама» применён" : "Пресет «Реклама» добавлен"))
   );
   const groupsPanel = children(element("section", undefined, "panel routing-groups-panel"),
-    children(element("div", undefined, "rg-head"),
+    children(element("div", undefined, "rg-panel-head"),
       element("h2", "Группы правил (" + groups.length + ")"),
       presetBar),
     groupsScroll);
