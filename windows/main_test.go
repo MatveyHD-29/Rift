@@ -555,7 +555,7 @@ func TestFullBackupExportImportRoundTrip(t *testing.T) {
 		Theme:          "dark",
 		AutoStart:      true,
 		SubUpdateHours: 6,
-		AppIcon:        "blue",
+		AppIcon:        "light",
 	}
 
 	dir := t.TempDir()

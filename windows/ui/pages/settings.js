@@ -105,10 +105,10 @@ function settings() {
 
   const textAnimToggle = element("input");
   textAnimToggle.type = "checkbox";
-  textAnimToggle.checked = (() => { try { return localStorage.getItem("rp-text-anim") !== "off"; } catch { return true; } })();
+  textAnimToggle.checked = !s.textAnimationOff;
   textAnimToggle.addEventListener("change", () => {
     try { localStorage.setItem("rp-text-anim", textAnimToggle.checked ? "on" : "off"); } catch {}
-    notify(textAnimToggle.checked ? "Анимация текста включена" : "Анимация текста отключена", false, true);
+    run({action: "text-anim", enabled: textAnimToggle.checked}, textAnimToggle.checked ? "Анимация текста включена" : "Анимация текста отключена", true);
   });
 
   const appCard = panel("Приложение и внешний вид",

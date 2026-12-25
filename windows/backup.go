@@ -14,6 +14,7 @@ type backupSettingsV2 struct {
 	Theme           string `json:"theme,omitempty"`
 	AppIcon         string `json:"appIcon,omitempty"`
 	SpeedUnit       string `json:"speedUnit,omitempty"`
+	TextAnimation   *bool  `json:"textAnimation,omitempty"`
 	SecureDNS       string `json:"secureDns,omitempty"`
 	UTLSFingerprint string `json:"utlsFingerprint,omitempty"`
 	TLSFragment     bool   `json:"tlsFragment,omitempty"`
@@ -52,6 +53,7 @@ func (app *application) exportBackupJSON() ([]byte, error) {
 	s := app.state
 	app.mu.Unlock()
 	ensureRouting(&s.Routing)
+	textAnim := !s.TextAnimationOff
 	doc := backupV2{
 		SchemaVersion:     backupSchemaVersion,
 		ExportedAt:        time.Now().UTC().Format(time.RFC3339),
@@ -64,6 +66,7 @@ func (app *application) exportBackupJSON() ([]byte, error) {
 			Mode:            s.Mode,
 			Theme:           s.Theme,
 			AppIcon:         s.AppIcon,
+			TextAnimation:   &textAnim,
 			SecureDNS:       s.SecureDNS,
 			UTLSFingerprint: s.UTLSFingerprint,
 			TLSFragment:     s.TLSFragment,
@@ -327,11 +330,15 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 		app.state.SubUpdateHours = winState.SubUpdateHours
 	}
 
+	if settingsV2.TextAnimation != nil {
+		app.state.TextAnimationOff = !*settingsV2.TextAnimation
+	}
+
 	appIcon := settingsV2.AppIcon
 	if _, ok := settingsMap["appIcon"]; !ok {
 		appIcon = winState.AppIcon
 	}
-	if hasKey("appIcon") && contains([]string{"dark", "light", "blue", "metal"}, appIcon) {
+	if hasKey("appIcon") && (appIcon == "dark" || appIcon == "light") {
 		app.state.AppIcon = appIcon
 		if activeNativeUI != nil {
 			activeNativeUI.setAppIcon(appIcon)

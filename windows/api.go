@@ -679,8 +679,10 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 			return nil, fmt.Errorf("некорректный интервал обновления")
 		}
 		app.state.SubUpdateHours = input.Hours
+	case "text-anim":
+		app.state.TextAnimationOff = !input.Enabled
 	case "app-icon":
-		if !contains([]string{"dark", "light", "blue", "metal"}, input.Value) {
+		if input.Value != "dark" && input.Value != "light" {
 			return nil, fmt.Errorf("неизвестный стиль иконки")
 		}
 		app.state.AppIcon = input.Value

@@ -193,6 +193,9 @@ async function updateState() {
   } else {
     applyAppIcon(document.documentElement.dataset.theme === "light" ? "light" : "dark");
   }
+  try {
+    localStorage.setItem("rp-text-anim", model.settings?.textAnimationOff ? "off" : "on");
+  } catch {}
   if (model.settings?.speedUnit === "bytes" || model.settings?.speedUnit === "bits") {
     try { localStorage.setItem("rp-speed-unit", model.settings.speedUnit); } catch {}
   } else {

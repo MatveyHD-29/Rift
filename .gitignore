@@ -5,6 +5,7 @@ local.properties
 
 # Built binaries & third-party native cores (distributed via GitHub Releases)
 *.exe
+*.exe~
 *.dll
 *.syso
 *.apk
@@ -13,6 +14,7 @@ local.properties
 *.so
 *.zip
 *.tar.gz
+qa_reports/
 
 # Gradle & IDE build artifacts
 android/.gradle/

@@ -392,9 +392,7 @@ function iconPicker(initial = "globe") {
 
 const appIconPaths = {
   dark: "/icon.svg",
-  light: "/icon-light.svg",
-  blue: "/icon-blue.svg",
-  metal: "/icon-metal.svg"
+  light: "/icon-light.svg"
 };
 const RIFT_GLYPH_PATH = "M19.2 13.5H31.8C39.6 13.5 44.8 18.2 44.8 24.7C44.8 29.4 41.8 32.9 36.2 34.1Q34.8 34.4 35.8 35.4L41.8 41.4V40.2A1.4 1.4 0 0 1 43.2 38.8H45.4A1.4 1.4 0 0 1 46.8 40.2V49A1.5 1.5 0 0 1 45.3 50.5H36.4A1.4 1.4 0 0 1 35 49.1V47A1.4 1.4 0 0 1 36.4 45.6H38.6L27.9 34.9C26.7 33.7 26.8 31.7 28.1 30.6C29 29.8 30.2 29.8 32 29.8C36.4 29.8 39.5 27.7 39.5 24.5C39.5 21.1 36.6 18.8 31.6 18.8H23V49.1A1.4 1.4 0 0 1 21.6 50.5H18.9A1.4 1.4 0 0 1 17.5 49.1V15.2A1.7 1.7 0 0 1 19.2 13.5Z";
 const RIFT_ICON_THEMES = {
@@ -414,24 +412,6 @@ const RIFT_ICON_THEMES = {
     glyph: "#0f172a",
     border: "#cbd5e1",
     borderOpacity: "1",
-    borderWidth: "1.4"
-  },
-  blue: {
-    grad: ["#3b82f6", "#2563eb", "#1d4ed8"],
-    gradPts: [8, 4, 56, 60],
-    gradOffsets: ["0%", "55%", "100%"],
-    glyph: "#ffffff",
-    border: "#93c5fd",
-    borderOpacity: "0.38",
-    borderWidth: "1.2"
-  },
-  metal: {
-    grad: ["#94a3b8", "#475569", "#1e293b"],
-    gradPts: [6, 4, 58, 60],
-    gradOffsets: ["0%", "45%", "100%"],
-    glyph: "#f8fafc",
-    border: "#cbd5e1",
-    borderOpacity: "0.65",
     borderWidth: "1.4"
   }
 };

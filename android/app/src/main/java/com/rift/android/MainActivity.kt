@@ -86,9 +86,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private val iconAliases = mapOf(
             "dark" to "com.rift.android.MainActivityDark",
-            "light" to "com.rift.android.MainActivityLight",
-            "blue" to "com.rift.android.MainActivityBlue",
-            "metal" to "com.rift.android.MainActivityMetal"
+            "light" to "com.rift.android.MainActivityLight"
         )
 
         fun switchLauncherIcon(context: Context, key: String) {

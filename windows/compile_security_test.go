@@ -304,6 +304,12 @@ func TestPhaseA_TenProtocolsFourCombinationsSingBoxCheck(t *testing.T) {
 				if proto.name == "vless+reality" && combo.utls == "off" {
 					return
 				}
+				// Naive outbound requires optional libcronet.dll next to sing-box.exe
+				if proto.name == "naive" {
+					if _, err := os.Stat("libcronet.dll"); err != nil {
+						return
+					}
+				}
 				runSingBoxCheck(t, compiled.Config)
 			})
 		}

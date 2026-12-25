@@ -125,13 +125,8 @@ type statusIconSet struct {
 
 func loadStatusIconSet(style string) *statusIconSet {
 	assetPath := "ui/icon-256.png"
-	switch style {
-	case "light":
+	if style == "light" {
 		assetPath = "ui/icon-light-256.png"
-	case "blue":
-		assetPath = "ui/icon-blue-256.png"
-	case "metal":
-		assetPath = "ui/icon-metal-256.png"
 	}
 	raw, err := embedded.ReadFile(assetPath)
 	if err != nil {

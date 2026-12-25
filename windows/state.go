@@ -19,6 +19,7 @@ type state struct {
 	WindowWidth            int            `json:"windowWidth,omitempty"`
 	WindowHeight           int            `json:"windowHeight,omitempty"`
 	Theme                  string         `json:"theme,omitempty"`
+	TextAnimationOff       bool           `json:"textAnimationOff,omitempty"`
 	AutoStart              bool           `json:"autoStart,omitempty"`
 	SubUpdateHours         int            `json:"subUpdateHours,omitempty"`
 	AppIcon                string         `json:"appIcon,omitempty"`
