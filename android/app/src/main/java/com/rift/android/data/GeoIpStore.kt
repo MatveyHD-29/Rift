@@ -28,16 +28,19 @@ internal class GeoIpStore(private val filesDir: File) {
     private val _geo = MutableStateFlow(loadGeo())
     val geo: StateFlow<Map<String, AppRepository.GeoInfo>> = _geo.asStateFlow()
     val homeGeo: AppRepository.GeoInfo? get() = _geo.value[homeGeoKey]
+    @Volatile private var homeGeoFetchedAtMs: Long = 0L
 
     suspend fun ensureHomeGeo() = withContext(Dispatchers.IO) {
-        if (_geo.value.containsKey(homeGeoKey)) return@withContext
+        val now = System.currentTimeMillis()
+        if (_geo.value.containsKey(homeGeoKey) && now - homeGeoFetchedAtMs < 5 * 60 * 1000L) return@withContext
         geoSem.withPermit {
-            if (_geo.value.containsKey(homeGeoKey)) return@withPermit
+            val t = System.currentTimeMillis()
+            if (_geo.value.containsKey(homeGeoKey) && t - homeGeoFetchedAtMs < 5 * 60 * 1000L) return@withPermit
             val info = fetchGeoIpWhoIs("") ?: fetchGeoJs("") ?: return@withPermit
-            val next = synchronized(geoLock) {
-                (_geo.value + (homeGeoKey to info)).also { _geo.value = it }
+            synchronized(geoLock) {
+                _geo.value = _geo.value + (homeGeoKey to info)
+                homeGeoFetchedAtMs = System.currentTimeMillis()
             }
-            saveGeo(next)
         }
     }
 
@@ -119,6 +122,7 @@ internal class GeoIpStore(private val filesDir: File) {
             val it = root.keys()
             while (it.hasNext()) {
                 val k = it.next()
+                if (k == homeGeoKey) continue
                 val o = root.getJSONObject(k)
                 map[k] = AppRepository.GeoInfo(o.optString("c"), o.optString("cc"), o.optString("city"), o.optDouble("lat"), o.optDouble("lon"))
             }
@@ -129,6 +133,7 @@ internal class GeoIpStore(private val filesDir: File) {
     private fun saveGeo(map: Map<String, AppRepository.GeoInfo>) = runCatching {
         val root = JSONObject()
         for ((k, v) in map) {
+            if (k == homeGeoKey) continue
             root.put(k, JSONObject().put("c", v.country).put("cc", v.countryCode).put("city", v.city).put("lat", v.lat).put("lon", v.lon))
         }
         val tmp = File(filesDir, "geoip-cache.json.tmp")
