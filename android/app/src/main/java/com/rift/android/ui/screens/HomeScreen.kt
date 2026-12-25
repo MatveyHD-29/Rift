@@ -280,15 +280,15 @@ internal fun HomeScreen(
                 Surface(
                     onClick = onOpenServers,
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(12.dp),
+                        .align(Alignment.BottomStart)
+                        .padding(12.dp)
+                        .widthIn(max = 260.dp),
                     shape = RoundedCornerShape(RiftRadius.Pill),
                     color = p.card.copy(alpha = 0.94f),
                     border = BorderStroke(1.dp, p.line)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -319,7 +319,7 @@ internal fun HomeScreen(
                             color = p.ink,
                             durationMs = 280L,
                             animateOnMount = false,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         Icon(
                             Icons.Outlined.ChevronRight,
