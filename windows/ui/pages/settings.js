@@ -182,9 +182,7 @@ function settings() {
     button(availableUpdate?.available ? `Обновить до v${availableUpdate.latestVersion}` : "Проверить обновления", async () => {
       try {
         if (availableUpdate?.available) {
-          notify(`Скачивание v${availableUpdate.latestVersion}… Приложение перезапустится автоматически.`, false, true);
-          await api("/api/action", {action: "apply-update"}, 95000);
-          setTimeout(() => window.close(), 150);
+          await openUpdateProgressModal(availableUpdate.latestVersion);
           return;
         }
         const info = await api("/api/action", {action: "check-update"}, 12000);
@@ -308,4 +306,80 @@ function settings() {
   }
 
   return [children(element("div", undefined, "settings-shell"), updateBanner, tabsBar, grid)];
+}
+
+async function openUpdateProgressModal(version) {
+  const dlg = element("dialog", undefined, "update-progress-dialog");
+  const title = element("h3", `Обновление Rift до v${version}`);
+  const stageEl = element("div", "Отключение VPN и подготовка…", "update-progress-stage");
+  const fill = element("div", undefined, "update-progress-fill");
+  const track = children(element("div", undefined, "update-progress-track"), fill);
+  const bytesEl = element("span", "");
+  const pctEl = element("span", "0%");
+  const metaEl = children(element("div", undefined, "update-progress-meta"), bytesEl, pctEl);
+  const errEl = element("div", "", "update-progress-error");
+  errEl.hidden = true;
+  const closeBtn = button("Закрыть", () => {
+    dlg.close();
+    dlg.remove();
+  });
+  closeBtn.hidden = true;
+  const footer = children(element("footer"), closeBtn);
+  const body = children(element("div", undefined, "update-progress-body"), stageEl, track, metaEl, errEl);
+  dlg.append(children(element("header"), title), body, footer);
+  dlg.addEventListener("cancel", e => {
+    if (closeBtn.hidden) e.preventDefault();
+  });
+  document.body.append(dlg);
+  dlg.showModal();
+
+  const fmtMB = n => (n / (1024 * 1024)).toFixed(1).replace(".", ",");
+  const stageLabels = {
+    disconnecting: "Отключение VPN…",
+    downloading: "Скачивание обновления…",
+    verifying: "Проверка целостности (SHA-256)…",
+    installing: "Установка и перезапуск…"
+  };
+
+  let timer = null;
+  const showError = msg => {
+    if (timer) clearInterval(timer);
+    stageEl.textContent = "Не удалось установить обновление";
+    errEl.textContent = msg || "Неизвестная ошибка";
+    errEl.hidden = false;
+    closeBtn.hidden = false;
+  };
+
+  try {
+    await api("/api/action", {action: "apply-update"}, 15000);
+  } catch (err) {
+    showError(err?.message || "Не удалось запустить обновление");
+    return;
+  }
+
+  timer = setInterval(async () => {
+    try {
+      const p = await api("/api/update-progress", null, 5000);
+      if (!p) return;
+      if (p.stage === "error") {
+        showError(p.error);
+        return;
+      }
+      if (stageLabels[p.stage]) stageEl.textContent = stageLabels[p.stage];
+      const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
+      fill.style.width = `${pct}%`;
+      pctEl.textContent = `${pct}%`;
+      if (p.total > 0) {
+        bytesEl.textContent = `${fmtMB(p.downloaded)} / ${fmtMB(p.total)} МБ`;
+      } else if (p.downloaded > 0) {
+        bytesEl.textContent = `${fmtMB(p.downloaded)} МБ`;
+      }
+      if (p.stage === "installing") {
+        clearInterval(timer);
+      }
+    } catch (_) {
+      // Backend is shutting down to launch the updated binary
+      clearInterval(timer);
+    }
+  }, 250);
 }

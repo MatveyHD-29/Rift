@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	appVersion = "1.0.0.1"
+	appVersion = "1.0.0.2"
 	githubRepo = "MatveyHD-29/Rift"
 )
 
@@ -187,7 +187,75 @@ func verifyUpdateFile(path, expectedHex string, minSize int64) error {
 	return nil
 }
 
-func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL, sha256URL string) error {
+type updateProgress struct {
+	Active     bool   `json:"active"`
+	Version    string `json:"version,omitempty"`
+	Stage      string `json:"stage,omitempty"`
+	Downloaded int64  `json:"downloaded"`
+	Total      int64  `json:"total"`
+	Percent    int    `json:"percent"`
+	Error      string `json:"error,omitempty"`
+}
+
+func (app *application) setUpdateProgress(p updateProgress) {
+	app.updateMu.Lock()
+	app.updateProg = p
+	app.updateMu.Unlock()
+}
+
+func (app *application) getUpdateProgress() updateProgress {
+	app.updateMu.Lock()
+	defer app.updateMu.Unlock()
+	return app.updateProg
+}
+
+type progressReader struct {
+	r        io.Reader
+	total    int64
+	read     int64
+	lastTick time.Time
+	onUpdate func(read, total int64)
+}
+
+func (pr *progressReader) Read(p []byte) (int, error) {
+	n, err := pr.r.Read(p)
+	if n > 0 {
+		pr.read += int64(n)
+		if now := time.Now(); now.Sub(pr.lastTick) >= 120*time.Millisecond || err == io.EOF {
+			pr.lastTick = now
+			pr.onUpdate(pr.read, pr.total)
+		}
+	}
+	return n, err
+}
+
+func (app *application) startWindowsUpdate(info updateInfo) {
+	app.updateMu.Lock()
+	if app.updateProg.Active {
+		app.updateMu.Unlock()
+		return
+	}
+	app.updateProg = updateProgress{
+		Active:  true,
+		Version: info.LatestVersion,
+		Stage:   "disconnecting",
+		Percent: 0,
+	}
+	app.updateMu.Unlock()
+
+	go func() {
+		if err := app.applyWindowsUpdate(context.Background(), info.LatestVersion, info.DownloadURL, info.SHA256URL); err != nil {
+			app.setUpdateProgress(updateProgress{
+				Active:  false,
+				Version: info.LatestVersion,
+				Stage:   "error",
+				Error:   err.Error(),
+			})
+		}
+	}()
+}
+
+func (app *application) applyWindowsUpdate(ctx context.Context, version, downloadURL, sha256URL string) error {
 	if runtime.GOOS != "windows" {
 		return fmt.Errorf("автообновление поддерживается только на Windows")
 	}
@@ -204,10 +272,25 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL, sha
 	exeDir := filepath.Dir(exePath)
 	stagedPath := filepath.Join(exeDir, "Rift.update.exe")
 
-	reqCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	// Always disconnect VPN first so system proxy/TUN are cleanly restored before downloading and replacing exe.
+	app.setUpdateProgress(updateProgress{Active: true, Version: version, Stage: "disconnecting", Percent: 2})
+	app.mu.Lock()
+	if app.connectCancel != nil {
+		app.connectCancel()
+		app.connectCancel = nil
+	}
+	if app.core != nil {
+		app.core.stop()
+		app.core = nil
+	}
+	app.setConnStatus("disconnected", "")
+	app.mu.Unlock()
+	_ = recoverSystemProxy(app.dir)
+
+	reqCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 	updateClient := &http.Client{
-		Timeout: 90 * time.Second,
+		Timeout: 180 * time.Second,
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return fmt.Errorf("слишком много перенаправлений")
@@ -220,7 +303,7 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL, sha
 	}
 
 	// Integrity check against corruption/truncation when SHA256SUMS.txt is published in the release.
-	// Note: an unsigned SHA256SUMS.txt from the same release verifies file integrity, not release authenticity.
+	app.setUpdateProgress(updateProgress{Active: true, Version: version, Stage: "downloading", Percent: 5})
 	expectedSHA256 := ""
 	if sha256URL != "" {
 		sumReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, sha256URL, nil)
@@ -261,25 +344,54 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL, sha
 	if err != nil {
 		return fmt.Errorf("нет прав на запись рядом с Rift.exe: %w", err)
 	}
-	_, copyErr := io.Copy(out, io.LimitReader(resp.Body, 64<<20))
+	pr := &progressReader{
+		r:     io.LimitReader(resp.Body, 64<<20),
+		total: resp.ContentLength,
+		onUpdate: func(read, total int64) {
+			pct := 5
+			if total > 0 {
+				pct = 5 + int((read*85)/total)
+				if pct > 90 {
+					pct = 90
+				}
+			}
+			app.setUpdateProgress(updateProgress{
+				Active:     true,
+				Version:    version,
+				Stage:      "downloading",
+				Downloaded: read,
+				Total:      total,
+				Percent:    pct,
+			})
+		},
+	}
+	_, copyErr := io.Copy(out, pr)
 	closeErr := out.Close()
 	if copyErr != nil || closeErr != nil {
 		_ = os.Remove(stagedPath)
 		return fmt.Errorf("файл обновления повреждён или не скачан полностью")
 	}
+	app.setUpdateProgress(updateProgress{
+		Active:     true,
+		Version:    version,
+		Stage:      "verifying",
+		Downloaded: pr.read,
+		Total:      pr.total,
+		Percent:    94,
+	})
 	if err := verifyUpdateFile(stagedPath, expectedSHA256, 1024*1024); err != nil {
 		_ = os.Remove(stagedPath)
 		return err
 	}
 
-	// Stop VPN core cleanly so system proxy is restored before replacing exe
-	app.mu.Lock()
-	if app.core != nil {
-		app.core.stop()
-		app.core = nil
-	}
-	app.mu.Unlock()
-	_ = recoverSystemProxy(app.dir)
+	app.setUpdateProgress(updateProgress{
+		Active:     true,
+		Version:    version,
+		Stage:      "installing",
+		Downloaded: pr.read,
+		Total:      pr.total,
+		Percent:    100,
+	})
 
 	// Launch staged binary directly via CreateProcessW (no .bat, no cmd.exe, no shell quoting)
 	cmd := exec.Command(stagedPath,
@@ -293,7 +405,7 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL, sha
 	}
 	_ = cmd.Process.Release()
 
-	time.AfterFunc(250*time.Millisecond, func() {
+	time.AfterFunc(300*time.Millisecond, func() {
 		if activeNativeUI != nil {
 			activeNativeUI.terminate()
 		}

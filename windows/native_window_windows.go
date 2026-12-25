@@ -265,6 +265,7 @@ func (ui *nativeUI) terminate() {
 	}
 	ui.forceQuit.Store(true)
 	if ui.hwnd != 0 {
+		showWindowProc.Call(ui.hwnd, swHide)
 		postMessageW.Call(ui.hwnd, wmClose, 0, 0)
 	}
 	if ui.wv != nil {
@@ -455,10 +456,10 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 	}
 
 	if width < 640 || width > 3840 {
-		width = 1024
+		width = 1280
 	}
 	if height < 480 || height > 2160 {
-		height = 780
+		height = 860
 	}
 
 	wv := webview2.NewWithOptions(webview2.WebViewOptions{

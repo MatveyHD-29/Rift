@@ -335,11 +335,8 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 			respond(w, 400, object{"error": "Новых обновлений нет"})
 			return
 		}
-		if err := app.applyWindowsUpdate(r.Context(), info.DownloadURL, info.SHA256URL); err != nil {
-			respond(w, 400, object{"error": err.Error()})
-			return
-		}
-		respond(w, 200, object{"updating": true, "version": info.LatestVersion})
+		app.startWindowsUpdate(info)
+		respond(w, 200, object{"started": true, "version": info.LatestVersion})
 		return
 	}
 	if input.Action == "geoip" {

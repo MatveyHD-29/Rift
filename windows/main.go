@@ -52,6 +52,8 @@ type application struct {
 	probeGen      uint64
 	probeTimer    *time.Timer
 	stateGen      uint64
+	updateMu      sync.Mutex
+	updateProg    updateProgress
 }
 
 func (app *application) setConnStatus(status, errMsg string) {
@@ -409,6 +411,9 @@ func (app *application) handler() http.Handler {
 	}
 	mux.HandleFunc("/api/state", apiMethod(http.MethodGet, app.getState))
 	mux.HandleFunc("/api/runtime", apiMethod(http.MethodGet, app.getRuntime))
+	mux.HandleFunc("/api/update-progress", apiMethod(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		respond(w, http.StatusOK, app.getUpdateProgress())
+	}))
 	mux.HandleFunc("/api/backup", apiMethod(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		raw, err := app.exportBackupJSON()
 		if err != nil {
@@ -558,10 +563,10 @@ func configureEdgeProfile(profileDir string) {
 
 func openWindow(address, dir string, width, height int) error {
 	if width < 640 || width > 3840 {
-		width = 1024
+		width = 1280
 	}
 	if height < 480 || height > 2160 {
-		height = 780
+		height = 860
 	}
 	switch runtime.GOOS {
 	case "windows":
