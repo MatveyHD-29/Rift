@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	appVersion = "1.0.0.3"
+	appVersion = "1.0.0.4"
 	githubRepo = "MatveyHD-29/Rift"
 )
 
@@ -449,8 +449,9 @@ func finishWindowsUpdate(parentPID int, targetExe string) error {
 	if lastErr != nil {
 		return lastErr
 	}
+	// Let the exiting process finish releasing its WebView2 user-data lock before relaunching GUI.
+	time.Sleep(500 * time.Millisecond)
 	relaunch := exec.Command(absTarget, "-cleanup-update", absSelf)
-	prepareCore(relaunch)
 	if err := relaunch.Start(); err != nil {
 		return err
 	}

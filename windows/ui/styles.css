@@ -1067,42 +1067,95 @@ textarea { width: 100%; min-height: 120px; resize: vertical; font: 12px/1.5 var(
   border: 0;
 }
 .update-progress-dialog {
-  width: min(420px, calc(100vw - 32px));
+  width: min(384px, calc(100vw - 32px));
+  padding: 0;
+  border-radius: var(--radius-panel);
+  background: var(--surface-panel);
+  border: 1px solid var(--line-card);
+  box-shadow: var(--shadow-dialog);
 }
-.update-progress-body {
+.upd-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 6px 0 4px;
+  gap: 16px;
+  padding: 24px;
 }
-.update-progress-stage {
-  font-size: 13.5px;
+.upd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.upd-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.3;
   color: var(--ink-primary);
 }
-.update-progress-track {
-  width: 100%;
-  height: 8px;
+.upd-ver-pill {
+  padding: 4px 10px;
   border-radius: var(--radius-pill);
   background: var(--surface-elevated);
   border: 1px solid var(--line-subtle);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+.upd-stage-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.upd-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-dot);
+  flex-shrink: 0;
+}
+.upd-dot.ok { background: var(--ok); }
+.upd-dot.error { background: var(--error); }
+.upd-stage-text {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+.upd-bar-track {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
   overflow: hidden;
 }
-.update-progress-fill {
+.upd-bar-fill {
   height: 100%;
   width: 0%;
   border-radius: var(--radius-pill);
-  background: var(--control-black);
+  background: var(--accent-dot);
   transition: width 160ms ease-out;
 }
-.update-progress-meta {
+.upd-meta {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
 }
-.update-progress-error {
+.upd-error {
+  padding: 12px;
+  border-radius: var(--radius-control);
+  background: rgba(229, 72, 77, 0.08);
+  border: 1px solid rgba(229, 72, 77, 0.24);
   font-size: 12.5px;
+  line-height: 1.4;
   color: var(--error);
+}
+.upd-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
 }
 
 .segmented-control {

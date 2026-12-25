@@ -310,44 +310,55 @@ function settings() {
 
 async function openUpdateProgressModal(version) {
   const dlg = element("dialog", undefined, "update-progress-dialog");
-  const title = element("h3", `Обновление Rift до v${version}`);
-  const stageEl = element("div", "Отключение VPN и подготовка…", "update-progress-stage");
-  const fill = element("div", undefined, "update-progress-fill");
-  const track = children(element("div", undefined, "update-progress-track"), fill);
-  const bytesEl = element("span", "");
-  const pctEl = element("span", "0%");
-  const metaEl = children(element("div", undefined, "update-progress-meta"), bytesEl, pctEl);
-  const errEl = element("div", "", "update-progress-error");
+  const title = element("h3", "Обновление Rift", "upd-title");
+  const verPill = element("span", `v${version}`, "upd-ver-pill");
+  const head = children(element("div", undefined, "upd-head"), title, verPill);
+
+  const dot = element("span", undefined, "upd-dot");
+  const stageEl = element("span", "Отключение VPN", "upd-stage-text");
+  const stageRow = children(element("div", undefined, "upd-stage-row"), dot, stageEl);
+
+  const fill = element("div", undefined, "upd-bar-fill");
+  const track = children(element("div", undefined, "upd-bar-track"), fill);
+
+  const bytesEl = element("span", "Подготовка", "upd-meta-bytes");
+  const pctEl = element("span", "0%", "upd-meta-pct");
+  const metaEl = children(element("div", undefined, "upd-meta"), bytesEl, pctEl);
+
+  const errEl = element("div", "", "upd-error");
   errEl.hidden = true;
+
   const closeBtn = button("Закрыть", () => {
     dlg.close();
     dlg.remove();
   });
-  closeBtn.hidden = true;
-  const footer = children(element("footer"), closeBtn);
-  const body = children(element("div", undefined, "update-progress-body"), stageEl, track, metaEl, errEl);
-  dlg.append(children(element("header"), title), body, footer);
+  const actions = children(element("div", undefined, "upd-actions"), closeBtn);
+  actions.hidden = true;
+
+  const card = children(element("div", undefined, "upd-card"), head, stageRow, track, metaEl, errEl, actions);
+  dlg.append(card);
   dlg.addEventListener("cancel", e => {
-    if (closeBtn.hidden) e.preventDefault();
+    if (actions.hidden) e.preventDefault();
   });
   document.body.append(dlg);
   dlg.showModal();
 
   const fmtMB = n => (n / (1024 * 1024)).toFixed(1).replace(".", ",");
   const stageLabels = {
-    disconnecting: "Отключение VPN…",
-    downloading: "Скачивание обновления…",
-    verifying: "Проверка целостности (SHA-256)…",
-    installing: "Установка и перезапуск…"
+    disconnecting: "Отключение VPN",
+    downloading: "Загрузка обновления",
+    verifying: "Проверка SHA-256",
+    installing: "Установка и перезапуск"
   };
 
   let timer = null;
   const showError = msg => {
     if (timer) clearInterval(timer);
-    stageEl.textContent = "Не удалось установить обновление";
-    errEl.textContent = msg || "Неизвестная ошибка";
+    dot.classList.add("error");
+    stageEl.textContent = "Ошибка обновления";
+    errEl.textContent = msg || "Не удалось установить обновление";
     errEl.hidden = false;
-    closeBtn.hidden = false;
+    actions.hidden = false;
   };
 
   try {
@@ -375,10 +386,10 @@ async function openUpdateProgressModal(version) {
         bytesEl.textContent = `${fmtMB(p.downloaded)} МБ`;
       }
       if (p.stage === "installing") {
+        dot.classList.add("ok");
         clearInterval(timer);
       }
     } catch (_) {
-      // Backend is shutting down to launch the updated binary
       clearInterval(timer);
     }
   }, 250);

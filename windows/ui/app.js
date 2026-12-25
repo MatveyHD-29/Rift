@@ -531,8 +531,9 @@ let resizeSaveTimer = null;
 window.addEventListener("resize", () => {
   clearTimeout(resizeSaveTimer);
   resizeSaveTimer = setTimeout(() => {
-    const w = Math.round(window.outerWidth || window.innerWidth);
-    const h = Math.round(window.outerHeight || window.innerHeight);
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round((window.outerWidth || window.innerWidth) * dpr);
+    const h = Math.round((window.outerHeight || window.innerHeight) * dpr);
     if (w >= 640 && h >= 480) {
       api("/api/action", {action: "window-size", width: w, height: h}).catch(() => {});
     }

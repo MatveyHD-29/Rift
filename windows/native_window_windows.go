@@ -529,8 +529,13 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 		ui.setStatus(initialStatus)
 	}
 
-	// Disable right-click browser menu on non-input elements & prevent browser zoom shortcuts
+	// Disable right-click browser menu on non-input elements & prevent white flash before CSS loads
+	bgHex := "#141415"
+	if !dark {
+		bgHex = "#f5f5f5"
+	}
 	wv.Init(`
+		document.documentElement.style.background = "` + bgHex + `";
 		window.addEventListener("contextmenu", e => {
 			const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
 			if (tag !== "input" && tag !== "textarea") e.preventDefault();
@@ -541,6 +546,9 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 	if startHidden {
 		showWindowProc.Call(hwnd, swHide)
 		ui.setHidden(true)
+	} else {
+		showWindowProc.Call(hwnd, swShow)
+		setForegroundWindow.Call(hwnd)
 	}
 	wv.Run()
 
