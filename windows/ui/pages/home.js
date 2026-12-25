@@ -67,6 +67,11 @@ function updateHomeConnectButton() {
   }
 }
 
+function homeCodeBadge(code) {
+  const c = String(code || "").trim().toUpperCase();
+  return c ? element("span", c, "node-pill-code") : homeGlobeIconSvg();
+}
+
 function updateHomeGlobeHUD() {
   const running = Boolean(current.running);
   const fallbackActive = running && Boolean(current.fallbackActive);
@@ -88,7 +93,7 @@ function updateHomeGlobeHUD() {
   if (badgeTextEl) {
     badgeTextEl.textContent = running
       ? (fallbackActive ? "Туннель активен · Запасной" : "Туннель активен")
-      : "Отключено";
+      : (userGeo?.country ? `Отключено · ${userGeo.country}` : "Отключено");
   }
   if (coordsEl) {
     if (running) {
@@ -101,21 +106,29 @@ function updateHomeGlobeHUD() {
     }
   }
   if (pillEl) {
-    if (active) {
+    if (running && active) {
       const proto = active.outbound?.type === "socks" ? "SOCKS5" : (active.outbound?.type || "").toUpperCase();
       const loc = geo ? [geo.city, geo.country].filter(Boolean).join(", ") : (active.outbound?.server || "");
-      const meta = [proto, loc].filter(Boolean).join(" · ");
+      const meta = [loc, proto].filter(Boolean).join(" · ");
       pillEl.replaceChildren(
-        homeGlobeIconSvg(),
+        homeCodeBadge(geo?.countryCode),
         element("strong", active.name),
         element("span", meta, "small node-pill-meta"),
+        homeChevronSvg()
+      );
+    } else if (userGeo && userGeo.country) {
+      const subParts = [userGeo.city, active ? `Выбран: ${active.name}` : "Без VPN"].filter(Boolean);
+      pillEl.replaceChildren(
+        homeCodeBadge(userGeo.countryCode),
+        element("strong", userGeo.country),
+        element("span", subParts.join(" · "), "small node-pill-meta"),
         homeChevronSvg()
       );
     } else {
       pillEl.replaceChildren(
         homeGlobeIconSvg(),
-        element("strong", "Сервер не выбран"),
-        element("span", "Добавить сервер", "small node-pill-meta"),
+        element("strong", "Без VPN"),
+        element("span", active ? `Выбран: ${active.name}` : "Добавить сервер", "small node-pill-meta"),
         homeChevronSvg()
       );
     }
@@ -217,7 +230,7 @@ function home() {
   const canvas = element("canvas", undefined, "globe-canvas");
   const badge = children(element("div", undefined, "globe-badge" + (running ? "" : " disconnected")),
     element("span", undefined, "globe-badge-dot"),
-    element("span", running ? "Туннель активен" : "Отключено"));
+    element("span", running ? "Туннель активен" : (userGeo?.country ? `Отключено · ${userGeo.country}` : "Отключено")));
   const coordsText = running
     ? formatCoords(coords.lat, coords.lon)
     : (userGeo && Number.isFinite(userGeo.lat) && Number.isFinite(userGeo.lon) ? formatCoords(userGeo.lat, userGeo.lon) : "—");
@@ -225,12 +238,23 @@ function home() {
   coordsPill.id = "home-globe-coords";
   const hudTop = children(element("div", undefined, "globe-hud-top"), badge, coordsPill);
 
-  const nodeMeta = selected ? [proto, locText].filter(Boolean).join(" · ") : "Добавить сервер";
-  const nodePill = children(element("div", undefined, "node-pill node-pill-btn"),
-    homeGlobeIconSvg(),
-    element("strong", selected?.name || "Сервер не выбран"),
-    element("span", nodeMeta, "small node-pill-meta"),
-    homeChevronSvg());
+  const nodePill = running && selected
+    ? children(element("div", undefined, "node-pill node-pill-btn"),
+        homeCodeBadge(activeGeo?.countryCode),
+        element("strong", selected.name),
+        element("span", [locText, proto].filter(Boolean).join(" · "), "small node-pill-meta"),
+        homeChevronSvg())
+    : (userGeo && userGeo.country
+      ? children(element("div", undefined, "node-pill node-pill-btn"),
+          homeCodeBadge(userGeo.countryCode),
+          element("strong", userGeo.country),
+          element("span", [userGeo.city, selected ? `Выбран: ${selected.name}` : "Без VPN"].filter(Boolean).join(" · "), "small node-pill-meta"),
+          homeChevronSvg())
+      : children(element("div", undefined, "node-pill node-pill-btn"),
+          homeGlobeIconSvg(),
+          element("strong", "Без VPN"),
+          element("span", selected ? `Выбран: ${selected.name}` : "Добавить сервер", "small node-pill-meta"),
+          homeChevronSvg()));
   nodePill.id = "home-node-pill";
   nodePill.setAttribute("role", "button");
   nodePill.setAttribute("tabindex", "0");
