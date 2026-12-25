@@ -217,32 +217,32 @@ internal fun HomeScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Top overlay Row: status pill (left, shrinks with ellipsis) + coords pill (right) — zero overlap on 360dp
-                val animDotColor by animateColorAsState(statusDotColor, tween(if (reducedMotion) 0 else 220), label = "stage_dot")
+                // Top overlay Row: status badge (left) + mono coords (right), 8dp control radius, 12dp inset
+                val animDotColor by animateColorAsState(statusDotColor, tween(if (reducedMotion) 0 else 180), label = "stage_dot")
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .padding(10.dp),
+                        .padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         Surface(
-                            shape = RoundedCornerShape(RiftRadius.Pill),
-                            color = p.card,
+                            shape = RoundedCornerShape(RiftRadius.Control),
+                            color = p.card.copy(alpha = 0.94f),
                             border = BorderStroke(1.dp, p.line)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Box(Modifier.size(7.dp).clip(CircleShape).background(animDotColor))
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(animDotColor))
                                 CipherRevealText(
                                     text = statusBadgeText,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
                                     color = p.ink,
                                     durationMs = 220L
                                 )
@@ -252,40 +252,59 @@ internal fun HomeScreen(
 
                     if (coordLabel.isNotBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(RiftRadius.Pill),
-                            color = p.card,
+                            shape = RoundedCornerShape(RiftRadius.Control),
+                            color = p.card.copy(alpha = 0.94f),
                             border = BorderStroke(1.dp, p.line)
                         ) {
                             CipherRevealText(
                                 text = coordLabel,
-                                fontSize = 10.5.sp,
+                                fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = p.secondary,
                                 tabularNums = true,
                                 durationMs = 240L,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
                 }
 
-                // Bottom full-width node capsule (1:1 with AI Studio mockup: DE  Frankfurt VLESS  Франкфурт, Германия · VLESS)
-                val activeNodeCode = remember(active, geo) {
-                    if (active == null) "" else resolveNodeCountryCode(active.name, geo?.countryCode)
+                // Bottom node bar: shows home country when disconnected -> glitches to VPN server when connected
+                val activeNodeCode = remember(runtime.connected, active, geo, homeGeo) {
+                    if (runtime.connected) {
+                        if (active == null) "" else resolveNodeCountryCode(active.name, geo?.countryCode)
+                    } else {
+                        homeGeo?.countryCode?.uppercase()?.takeIf { it.length == 2 }
+                            ?: if (active == null) "" else resolveNodeCountryCode(active.name, geo?.countryCode)
+                    }
                 }
-                val activeDisplayTitle = remember(active) {
-                    if (active == null) "Выберите сервер"
-                    else stripLeadingFlag(active.name).ifBlank { active.name }
+                val activeDisplayTitle = remember(runtime.connected, active, homeGeo) {
+                    if (runtime.connected) {
+                        if (active == null) "Выберите сервер"
+                        else stripLeadingFlag(active.name).ifBlank { active.name }
+                    } else {
+                        val hc = shortCountryName(homeGeo?.country ?: "")
+                        if (hc.isNotBlank()) hc
+                        else if (active == null) "Без VPN"
+                        else stripLeadingFlag(active.name).ifBlank { active.name }
+                    }
                 }
-                val activeMetaText = remember(active, geo) {
-                    if (active == null) ""
-                    else {
-                        val loc = buildList {
-                            if (!geo?.city.isNullOrBlank()) add(geo!!.city)
-                            val c = shortCountryName(geo?.country ?: "")
-                            if (c.isNotBlank() && c != geo?.city) add(c)
-                        }.joinToString(", ")
-                        if (loc.isNotBlank()) "$loc · ${active.shortProto}" else active.shortProto
+                val activeMetaText = remember(runtime.connected, active, geo, homeGeo) {
+                    if (runtime.connected) {
+                        if (active == null) ""
+                        else {
+                            val loc = buildList {
+                                if (!geo?.city.isNullOrBlank()) add(geo!!.city)
+                                val c = shortCountryName(geo?.country ?: "")
+                                if (c.isNotBlank() && c != geo?.city) add(c)
+                            }.joinToString(", ")
+                            if (loc.isNotBlank()) "$loc · ${active.shortProto}" else active.shortProto
+                        }
+                    } else {
+                        buildList {
+                            if (!homeGeo?.city.isNullOrBlank()) add(homeGeo!!.city)
+                            if (active != null) add("Выбран: ${stripLeadingFlag(active.name).ifBlank { active.name }}")
+                        }.joinToString(" · ")
                     }
                 }
                 Surface(
@@ -293,30 +312,40 @@ internal fun HomeScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(10.dp),
-                    shape = RoundedCornerShape(RiftRadius.Pill),
-                    color = p.card,
+                        .padding(12.dp),
+                    shape = RoundedCornerShape(RiftRadius.Control),
+                    color = p.card.copy(alpha = 0.94f),
                     border = BorderStroke(1.dp, p.line)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (activeNodeCode.length == 2) {
-                            Text(
-                                text = activeNodeCode,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = p.secondary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(RiftRadius.Xs))
+                                    .background(p.input)
+                                    .border(1.dp, p.line, RoundedCornerShape(RiftRadius.Xs))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = activeNodeCode,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                    color = p.secondary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                         CipherRevealText(
                             text = activeDisplayTitle,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
                             color = p.ink,
                             durationMs = 200L,
                             animateOnMount = false
@@ -324,13 +353,22 @@ internal fun HomeScreen(
                         if (activeMetaText.isNotBlank()) {
                             Text(
                                 text = activeMetaText,
-                                fontSize = 11.sp,
-                                color = p.secondary,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = p.muted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+                        } else {
+                            Spacer(Modifier.weight(1f))
                         }
+                        Icon(
+                            Icons.Outlined.ChevronRight,
+                            contentDescription = null,
+                            tint = p.muted,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
@@ -343,8 +381,8 @@ internal fun HomeScreen(
         val powerInteraction = remember { MutableInteractionSource() }
         val powerPressed by powerInteraction.collectIsPressedAsState()
         val powerScale by animateFloatAsState(
-            targetValue = if (powerPressed) 0.93f else 1f,
-            animationSpec = tween(if (reducedMotion) 0 else 110),
+            targetValue = if (powerPressed) 0.97f else 1f,
+            animationSpec = tween(if (reducedMotion) 0 else 140),
             label = "rift_power_scale"
         )
         val ringColor by animateColorAsState(
@@ -353,16 +391,16 @@ internal fun HomeScreen(
                 isConnectedVisual -> p.ok
                 else -> p.lineStrong
             },
-            animationSpec = tween(if (reducedMotion) 0 else 200),
+            animationSpec = tween(if (reducedMotion) 0 else 180),
             label = "rift_ring_color"
         )
         val iconTint by animateColorAsState(
             targetValue = when {
                 isTransitioning -> p.warn
-                isConnectedVisual -> if (p.isDark) Color(0xFF4ADE80) else p.ok
+                isConnectedVisual -> p.ok
                 else -> p.ink
             },
-            animationSpec = tween(if (reducedMotion) 0 else 200),
+            animationSpec = tween(if (reducedMotion) 0 else 180),
             label = "rift_power_icon_tint"
         )
         val triggerToggle = {
@@ -380,47 +418,53 @@ internal fun HomeScreen(
         val (upNum, upUnit) = formatSpeedParts(runtime.upMbps, state.speedUnit)
 
         Row(
-            modifier = mod.height(74.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = mod.height(76.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: ЗАГРУЗКА (68dp, vertically centered with 72dp Power button)
+            // Left: Загрузка (sentence case, tabular mono figures, strict 4dp grid)
             Surface(
-                modifier = Modifier.weight(1f).height(68.dp),
+                modifier = Modifier.weight(1f).height(72.dp),
                 shape = RoundedCornerShape(RiftRadius.Card),
                 color = p.card,
                 border = BorderStroke(1.dp, p.line)
             ) {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
                 ) {
-                    CipherRevealText(
-                        text = "ЗАГРУЗКА",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.45.sp,
+                    Text(
+                        text = "Загрузка",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal,
                         color = p.muted,
-                        durationMs = 380L
+                        maxLines = 1
                     )
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text("↓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.ok)
                         RiftAnimatedNumberText(
                             text = downNum,
                             color = p.ink,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = downUnit,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Normal,
+                            color = p.secondary,
+                            maxLines = 1,
+                            modifier = Modifier.padding(bottom = 1.dp)
                         )
                     }
-                    Text(downUnit, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = p.muted, maxLines = 1)
                 }
             }
 
-            // Center: Larger 72dp Circular Power Button (aligned to the exact center of speed cards)
+            // Center: 72dp Circular Power Button (clean hairline ring, no decorative glow)
             Box(
                 modifier = Modifier.width(76.dp).fillMaxHeight(),
                 contentAlignment = Alignment.Center
@@ -432,26 +476,19 @@ internal fun HomeScreen(
                         .drawBehind {
                             val baseR = size.minDimension * 0.5f
                             if (isTransitioning && !reducedMotion) {
-                                val expand = pulsePhase * 10.dp.toPx()
-                                val pulseAlpha = (1f - pulsePhase) * 0.65f
+                                val expand = pulsePhase * 8.dp.toPx()
+                                val pulseAlpha = (1f - pulsePhase) * 0.55f
                                 drawCircle(
                                     color = p.warn.copy(alpha = pulseAlpha),
                                     radius = baseR + expand,
                                     center = center,
-                                    style = Stroke(width = 2.2.dp.toPx())
-                                )
-                            } else if (isConnectedVisual) {
-                                drawCircle(
-                                    color = p.ok.copy(alpha = 0.18f),
-                                    radius = baseR - 3.5.dp.toPx(),
-                                    center = center,
-                                    style = Stroke(width = 3.5.dp.toPx())
+                                    style = Stroke(width = 1.5.dp.toPx())
                                 )
                             }
                         }
                         .clip(CircleShape)
-                        .background(p.card)
-                        .border(2.2.dp, ringColor, CircleShape)
+                        .background(if (isConnectedVisual) p.elevated else p.card)
+                        .border(2.dp, ringColor, CircleShape)
                         .clickable(
                             interactionSource = powerInteraction,
                             indication = null,
@@ -463,40 +500,45 @@ internal fun HomeScreen(
                 }
             }
 
-            // Right: ВЫГРУЗКА (68dp, vertically centered with 72dp Power button)
+            // Right: Отдача (sentence case, tabular mono figures, strict 4dp grid)
             Surface(
-                modifier = Modifier.weight(1f).height(68.dp),
+                modifier = Modifier.weight(1f).height(72.dp),
                 shape = RoundedCornerShape(RiftRadius.Card),
                 color = p.card,
                 border = BorderStroke(1.dp, p.line)
             ) {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
                 ) {
-                    CipherRevealText(
-                        text = "ВЫГРУЗКА",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.45.sp,
+                    Text(
+                        text = "Отдача",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal,
                         color = p.muted,
-                        durationMs = 380L,
-                        delayMs = 30L
+                        maxLines = 1
                     )
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text("↑", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.accent)
                         RiftAnimatedNumberText(
                             text = upNum,
                             color = p.ink,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = upUnit,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Normal,
+                            color = p.secondary,
+                            maxLines = 1,
+                            modifier = Modifier.padding(bottom = 1.dp)
                         )
                     }
-                    Text(upUnit, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = p.muted, maxLines = 1)
                 }
             }
         }
@@ -504,8 +546,8 @@ internal fun HomeScreen(
 
     if (isWide) {
         Row(
-            modifier = Modifier.fillMaxSize().padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             stageCard(Modifier.weight(1f).fillMaxHeight())
@@ -513,7 +555,7 @@ internal fun HomeScreen(
         }
     } else {
         Column(
-            modifier = Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 4.dp)
+            modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 4.dp)
         ) {
             stageCard(Modifier.weight(0.74f).fillMaxWidth().heightIn(min = 240.dp))
             Box(

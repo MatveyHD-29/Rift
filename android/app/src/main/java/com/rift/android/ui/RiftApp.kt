@@ -245,7 +245,7 @@ fun RiftApp(
                         .fillMaxWidth()
                         .background(p.page)
                         .statusBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
