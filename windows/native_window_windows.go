@@ -42,10 +42,11 @@ const (
 	swShow    = 5
 	swRestore = 9
 
-	wmSetIcon      = 0x0080
-	wmDestroy      = 0x0002
-	wmSize         = 0x0005
-	sizeMinimized  = 1
+	wmSetIcon       = 0x0080
+	wmDestroy       = 0x0002
+	wmSize          = 0x0005
+	wmGetMinMaxInfo = 0x0024
+	sizeMinimized   = 1
 	wmCommand      = 0x0111
 	wmAppTray      = 0x8001
 	wmLButtonUp    = 0x0202
@@ -58,6 +59,7 @@ const (
 	gclpHIconSm = -34
 
 	dwmwaUseImmersiveDarkMode = 20
+	dwmwaCaptionColor         = 35
 
 	nimAdd    = 0x00000000
 	nimModify = 0x00000001
@@ -116,10 +118,13 @@ func setNativeTitlebarDark(hwnd uintptr, dark bool) {
 		return
 	}
 	var val int32
+	var captionColor uint32 = 0x00FAFAFA // #fafafa (BGR)
 	if dark {
 		val = 1
+		captionColor = 0x00151414 // #141415 (BGR)
 	}
 	dwmSetWindowAttribute.Call(hwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&val)), unsafe.Sizeof(val))
+	dwmSetWindowAttribute.Call(hwnd, dwmwaCaptionColor, uintptr(unsafe.Pointer(&captionColor)), unsafe.Sizeof(captionColor))
 }
 
 func (ui *nativeUI) setStatus(status string) {
@@ -269,8 +274,22 @@ func (ui *nativeUI) terminate() {
 	}
 }
 
+type minMaxInfo struct {
+	Reserved     winPoint
+	MaxSize      winPoint
+	MaxPosition  winPoint
+	MinTrackSize winPoint
+	MaxTrackSize winPoint
+}
+
 func mainWindowSubclassProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	ui := activeNativeUI
+	if msg == wmGetMinMaxInfo && lParam != 0 {
+		mmi := (*minMaxInfo)(unsafe.Pointer(lParam))
+		mmi.MinTrackSize.X = 860
+		mmi.MinTrackSize.Y = 600
+		return 0
+	}
 	if ui != nil && msg == wmSize {
 		if wParam == sizeMinimized {
 			ui.setHidden(true)
@@ -461,10 +480,11 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 	ui := &nativeUI{wv: wv, hwnd: hwnd, app: app}
 	activeNativeUI = ui
 
-	// Apply native status icon set (base + yellow/green/red corner badges) for selected appIcon style
-	app.mu.Lock()
-	initialIconStyle := app.state.AppIcon
-	app.mu.Unlock()
+	// Apply native status icon set automatically matching dark/light theme
+	initialIconStyle := "dark"
+	if !dark {
+		initialIconStyle = "light"
+	}
 	ui.statusIcons = loadStatusIconSet(initialIconStyle)
 	if pair, ok := ui.statusIcons.get("disconnected"); ok {
 		if pair.big != 0 {

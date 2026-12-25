@@ -190,6 +190,8 @@ async function updateState() {
   }
   if (model.settings?.theme === "dark" || model.settings?.theme === "light") {
     applyTheme(model.settings.theme, false);
+  } else {
+    applyAppIcon(document.documentElement.dataset.theme === "light" ? "light" : "dark");
   }
   if (model.settings?.speedUnit === "bytes" || model.settings?.speedUnit === "bits") {
     try { localStorage.setItem("rp-speed-unit", model.settings.speedUnit); } catch {}
@@ -197,7 +199,6 @@ async function updateState() {
     const cachedUnit = getSpeedUnit();
     if (model.settings) model.settings.speedUnit = cachedUnit;
   }
-  applyAppIcon(model.settings?.appIcon || "dark");
   if (page !== "servers") renderRightSidebar();
   render();
 }
@@ -250,6 +251,11 @@ async function toggleConnection() {
   if (disconnectingUi) return;
   const status = current.status || (current.running ? "connected" : "disconnected");
   const isBusyOrOn = status === "connected" || status === "connecting" || Boolean(current.running);
+  const profiles = model.settings?.profiles || [];
+  if (!isBusyOrOn && profiles.length === 0) {
+    notify("Сначала добавьте хотя бы один сервер", true, true);
+    return;
+  }
   const broken = model.settings?.mode === "rules" && Boolean(model.issues?.length);
   const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!isBusyOrOn && broken) {
@@ -323,8 +329,10 @@ function syncShell() {
   const status = holdAmber ? "connecting" : rawStatus;
   if (holdAmber) schedulePowerRingSettle();
   const active = activeProfileObj();
+  const hasServers = (s.profiles || []).length > 0;
   const powerBtn = $("power-toggle");
   if (powerBtn) {
+    powerBtn.disabled = !hasServers && status !== "connected" && status !== "connecting";
     powerBtn.classList.toggle("disconnected", status === "disconnected" || status === "error");
     powerBtn.classList.toggle("connecting", status === "connecting");
     powerBtn.classList.toggle("error", status === "error");
@@ -333,7 +341,7 @@ function syncShell() {
       connected: "Отключить VPN",
       connecting: "Подключение…",
       error: "Ошибка подключения — повторить",
-      disconnected: "Подключиться к VPN"
+      disconnected: hasServers ? "Подключиться к VPN" : "Сначала добавьте сервер"
     };
     const nextTitle = titleMap[status] || "Подключиться к VPN";
     powerBtn.removeAttribute("title");
@@ -494,6 +502,7 @@ function applyTheme(theme, persist = false) {
   const isDark = theme === "dark";
   const next = isDark ? "dark" : "light";
   document.documentElement.dataset.theme = next;
+  applyAppIcon(next);
   const btn = $("theme-toggle");
   if (btn) {
     btn.replaceChildren(themeSvgIcon(isDark));

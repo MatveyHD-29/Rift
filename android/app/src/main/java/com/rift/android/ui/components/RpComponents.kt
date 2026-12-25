@@ -108,13 +108,12 @@ internal fun PillBtn(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text,
+            CipherRevealText(
+                text = text,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = if (primary) p.controlFg else p.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                durationMs = 200L
             )
         }
     }

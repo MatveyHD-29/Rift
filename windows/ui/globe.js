@@ -102,8 +102,13 @@ window.RouteGlobe = (function () {
   const IDLE_ZOOM = 1.0;          // full overview of home country inside card margins
   const CONNECTED_ZOOM = 1.42;    // noticeable zoom-in toward connected VPN country (1.32–1.50x)
 
-  let camLon = NEUTRAL_LOC.lon, camLat = NEUTRAL_LOC.lat, camZoom = IDLE_ZOOM, connectMix = 0, pulsePhase = 0;
-  let idleLon = NEUTRAL_LOC.lon, idleLat = NEUTRAL_LOC.lat, isDragging = false, dragMoved = false, downX = 0, downY = 0, lastX = 0, lastY = 0;
+  function idleTiltLat(lat) {
+    const raw = typeof lat === "number" && Number.isFinite(lat) ? lat : 22;
+    return Math.max(-18, Math.min(24, raw * 0.42));
+  }
+
+  let camLon = NEUTRAL_LOC.lon, camLat = idleTiltLat(NEUTRAL_LOC.lat), camZoom = IDLE_ZOOM, connectMix = 0, pulsePhase = 0;
+  let idleLon = NEUTRAL_LOC.lon, idleLat = idleTiltLat(NEUTRAL_LOC.lat), isDragging = false, dragMoved = false, downX = 0, downY = 0, lastX = 0, lastY = 0;
   let wasConnected = false;
   let hasInitState = false;
   // Snappy symmetric transition timing & surgical RoutePanel glitch constants
@@ -936,12 +941,18 @@ window.RouteGlobe = (function () {
         }
 
         const connected = activeState.connected;
-        // On disconnect, smoothly fly focus back to home location
+        // On disconnect, smoothly fly focus back to home location with clean equatorial tilt
         if (wasConnected && !connected) {
           idleLon = activeState.realLon;
-          idleLat = activeState.realLat;
+          idleLat = idleTiltLat(activeState.realLat);
         }
         wasConnected = connected;
+
+        // Gentle living rotation when disconnected & idle (pauses while dragging)
+        if (!connected && phase === "idle" && !isDragging && !reduced) {
+          idleLon += 0.045 * dtScale;
+          if (idleLon > 180) idleLon -= 360;
+        }
 
         const targetLon = connected ? activeState.lon : idleLon;
         const targetLat = connected ? activeState.lat : idleLat;
@@ -1658,7 +1669,7 @@ window.RouteGlobe = (function () {
           } else {
             // Disconnect: rollback/zoom-out -> glitch -> break -> instant base return
             idleLon = nextRealLon;
-            idleLat = nextRealLat;
+            idleLat = idleTiltLat(nextRealLat);
             startDisconnectSequence(snap);
           }
         } else if (nextConnected) {
@@ -1667,7 +1678,7 @@ window.RouteGlobe = (function () {
         }
       } else if (homeJustArrived && !nextConnected && !isDragging) {
         idleLon = nextRealLon;
-        idleLat = nextRealLat;
+        idleLat = idleTiltLat(nextRealLat);
       }
       // If nextTargetKey === lastTargetKey, NEVER cancel or reset an active phase timer!
     } else {
@@ -1681,9 +1692,9 @@ window.RouteGlobe = (function () {
         connectMix = 1;
       } else {
         camLon = nextRealLon;
-        camLat = nextRealLat;
+        camLat = idleTiltLat(nextRealLat);
         idleLon = nextRealLon;
-        idleLat = nextRealLat;
+        idleLat = idleTiltLat(nextRealLat);
         camZoom = IDLE_ZOOM;
         connectMix = 0;
       }

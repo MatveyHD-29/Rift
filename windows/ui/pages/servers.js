@@ -264,17 +264,44 @@ async function refreshSubscription(sub) {
 }
 
 function addProfile() {
-  const kind = select({links:"Ссылки серверов", manual:"Вручную", subscription:"Подписка"}, "links");
+  const kind = select({links:"Ссылки или JSON конфиг", subscription:"Подписка", manual:"Вручную"}, "links");
   const content = element("div");
   let submit;
+  const pasteBtn = button("Вставить из буфера обмена", async () => {
+    try {
+      const clip = (await navigator.clipboard.readText()).trim();
+      if (!clip) {
+        notify("Буфер обмена пуст", true, true);
+        return;
+      }
+      const looksLikeSub = /^https?:\/\//i.test(clip) && !clip.includes("@") && !clip.includes("\n");
+      if (looksLikeSub) {
+        kind.value = "subscription";
+        fields();
+        const urlInput = content.querySelector("input[type='password'], input[type='text']:last-of-type");
+        if (urlInput) urlInput.value = clip;
+        notify("URL подписки вставлен из буфера", false, true);
+      } else {
+        kind.value = "links";
+        fields();
+        const ta = content.querySelector("textarea");
+        if (ta) ta.value = clip;
+        notify(clip.startsWith("{") || clip.startsWith("[") ? "JSON конфиг вставлен из буфера" : "Ссылка вставлена из буфера", false, true);
+      }
+    } catch {
+      notify("Нет доступа к буферу обмена — вставьте вручную (Ctrl+V)", true, true);
+    }
+  });
+  pasteBtn.style.width = "100%";
+
   function fields() {
     const name = input("text", "Необязательно");
-    const address = input("password","https://…");
+    const address = input("password", "https://…");
     const links = element("textarea");
-    links.placeholder = "vless://…\nsocks5://…";
+    links.placeholder = "vless://, anytls://, hy2://, socks5:// или sing-box JSON…";
     const field = (label, node) => children(element("label", undefined, "dialog-field"), element("span", label), node);
     if (kind.value === "links") {
-      content.replaceChildren(field("Ссылки, по одной на строку", links));
+      content.replaceChildren(field("Ссылки (по одной на строку) или JSON конфиг", links));
       submit = () => act({action:"profiles",text:links.value}, result =>
         `Добавлено: ${result.imported}. Пропущено: ${result.rejected}.`);
     } else if (kind.value === "manual") {
@@ -287,6 +314,7 @@ function addProfile() {
   kind.onchange = fields;
   fields();
   dialog("Добавить серверы", [["Источник", kind]], () => submit(), "Добавить");
+  $("modal-fields").prepend(pasteBtn);
   $("modal-fields").append(content);
 }
 
@@ -959,31 +987,8 @@ function servers() {
   });
   const searchBox = children(element("div", undefined, "search-box"), searchSvgIcon(), searchInput);
 
-  const filterDefs = [
-    ["all", "Все"],
-    ["socks", "SOCKS5"],
-    ["http", "HTTP"],
-    ["vless", "VLESS"],
-    ["other", "Прочие"]
-  ];
-  const filtersEl = element("div", undefined, "filter-tabs");
-  filtersEl.id = "server-filters";
-  filtersEl.setAttribute("role", "tablist");
-  filtersEl.setAttribute("aria-label", "Фильтр протоколов");
-  for (const [key, label] of filterDefs) {
-    const tab = element("button", label, "filter-tab" + (rightFilter === key ? " active" : ""));
-    tab.type = "button";
-    tab.dataset.filter = key;
-    tab.addEventListener("click", () => {
-      for (const other of filtersEl.querySelectorAll(".filter-tab")) other.classList.remove("active");
-      tab.classList.add("active");
-      rightFilter = key;
-      renderRightSidebar();
-    });
-    filtersEl.append(tab);
-  }
-
-  const controlsBar = children(element("div", undefined, "servers-page-controls"), searchBox, filtersEl);
+  rightFilter = "all";
+  const controlsBar = children(element("div", undefined, "servers-page-controls"), searchBox);
 
   const listEl = element("div", undefined, "server-list");
   listEl.id = "server-list";

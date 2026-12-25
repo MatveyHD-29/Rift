@@ -232,15 +232,14 @@ fun RiftSegmentedControl(
                     .width(segWidth)
                     .fillMaxHeight()
                     .clip(itemShape)
-                    .background(p.elevated)
-                    .border(1.dp, p.lineStrong, itemShape)
+                    .background(p.controlBg)
             )
             Row(Modifier.fillMaxSize()) {
                 options.forEach { (key, title) ->
                     val isSelected = key == selectedKey ||
                         (selectedIndex == 0 && key == options.first().first && options.none { it.first == selectedKey })
                     val textColor by animateColorAsState(
-                        targetValue = if (isSelected) p.ink else p.muted,
+                        targetValue = if (isSelected) p.controlFg else p.muted,
                         animationSpec = tween(if (reducedMotion) 0 else 140),
                         label = "rift_seg_text"
                     )
@@ -267,13 +266,12 @@ fun RiftSegmentedControl(
                             if (icon != null) {
                                 Icon(icon, null, Modifier.size(14.dp), tint = textColor)
                             }
-                            Text(
+                            CipherRevealText(
                                 text = title,
                                 fontSize = 12.5.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = textColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                durationMs = 200L
                             )
                         }
                     }

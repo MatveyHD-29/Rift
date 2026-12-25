@@ -660,12 +660,14 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if input.Value != "light" && input.Value != "dark" {
 			return nil, fmt.Errorf("неизвестная тема")
 		}
-		if app.state.Theme == input.Value {
+		if app.state.Theme == input.Value && app.state.AppIcon == input.Value {
 			return out, nil
 		}
 		app.state.Theme = input.Value
+		app.state.AppIcon = input.Value
 		if activeNativeUI != nil {
 			activeNativeUI.setTheme(input.Value == "dark")
+			activeNativeUI.setAppIcon(input.Value)
 		}
 	case "autostart":
 		if err := setAutoStart(input.Enabled); err != nil {

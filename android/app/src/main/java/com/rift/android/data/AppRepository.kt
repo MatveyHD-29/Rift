@@ -494,6 +494,7 @@ class AppRepository(private val context: Context) {
                 theme = root.optString("theme", "dark"),
                 appIcon = root.optString("appIcon", "dark"),
                 speedUnit = root.optString("speedUnit", "bytes").let { if (it == "bits") "bits" else "bytes" },
+                textAnimation = root.optBoolean("textAnimation", true),
                 secureDns = root.optString("secureDns", "auto").ifBlank { "auto" },
                 utlsFingerprint = root.optString("utlsFingerprint", "chrome").lowercase().let {
                     if (it in setOf("chrome", "firefox", "safari", "off")) it else "chrome"
@@ -516,6 +517,7 @@ class AppRepository(private val context: Context) {
             .put("theme", s.theme)
             .put("appIcon", s.appIcon)
             .put("speedUnit", s.speedUnit)
+            .put("textAnimation", s.textAnimation)
             .put("secureDns", s.secureDns)
             .put("utlsFingerprint", s.utlsFingerprint)
             .put("tlsFragment", s.tlsFragment)

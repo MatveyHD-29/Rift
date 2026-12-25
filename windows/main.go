@@ -200,7 +200,7 @@ func main() {
 				activeNativeUI.terminate()
 			}
 		}()
-		if !runNativeWindow(app, address, app.state.WindowWidth, app.state.WindowHeight, app.state.Theme == "dark", *minimized) {
+		if !runNativeWindow(app, address, app.state.WindowWidth, app.state.WindowHeight, app.state.Theme != "light", *minimized) {
 			// Fallback if WebView2 Runtime is missing on an older machine
 			if err := openWindow(address, *data, app.state.WindowWidth, app.state.WindowHeight); err != nil {
 				log.Print(err)
@@ -431,7 +431,6 @@ func (app *application) handler() http.Handler {
 		}
 		app.mu.Lock()
 		theme := app.state.Theme
-		appIcon := app.state.AppIcon
 		app.mu.Unlock()
 		html := string(raw)
 		if theme == "light" {
@@ -440,12 +439,8 @@ func (app *application) handler() http.Handler {
 			html = strings.Replace(html, `<html lang="ru" translate="no">`, `<html lang="ru" translate="no" data-theme="dark">`, 1)
 		}
 		iconPath := "/icon.svg"
-		if appIcon == "light" {
+		if theme == "light" {
 			iconPath = "/icon-light.svg"
-		} else if appIcon == "blue" {
-			iconPath = "/icon-blue.svg"
-		} else if appIcon == "metal" {
-			iconPath = "/icon-metal.svg"
 		}
 		if iconPath != "/icon.svg" {
 			html = strings.ReplaceAll(html, `href="/icon.svg"`, `href="`+iconPath+`"`)

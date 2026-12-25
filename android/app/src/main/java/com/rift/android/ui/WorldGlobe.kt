@@ -171,10 +171,12 @@ private class RiftGlobeEngine {
     var homeLat = 55.75
     var homeLon = 37.62
 
+    private fun idleTiltLat(lat: Double): Double = (lat * 0.42).coerceIn(-18.0, 24.0)
+
     var idleLon = 37.62
-    var idleLat = 55.75
+    var idleLat = 23.4
     var camLon = 37.62
-    var camLat = 55.75
+    var camLat = 23.4
     var camZoom = RiftGlobeConfig.IDLE_ZOOM
     var connectMix = 0f
 
@@ -343,7 +345,7 @@ private class RiftGlobeEngine {
                     idleNodesAlpha = 0f
                 } else {
                     idleLon = if (hasHome) homeLon else idleLon
-                    idleLat = if (hasHome) homeLat else idleLat
+                    idleLat = if (hasHome) idleTiltLat(homeLat) else idleLat
                     camLon = idleLon
                     camLat = idleLat
                     camZoom = RiftGlobeConfig.IDLE_ZOOM
@@ -373,7 +375,7 @@ private class RiftGlobeEngine {
                 userDraggedIdle = false
                 if (hasHome) {
                     idleLon = homeLon
-                    idleLat = homeLat
+                    idleLat = idleTiltLat(homeLat)
                 }
                 phase = GlobePhase.DISC_FLY
             }
@@ -493,7 +495,7 @@ private class RiftGlobeEngine {
             GlobePhase.DISC_FLY -> {
                 glitchIntensity = 0f
                 val destLon = if (hasHome) homeLon else idleLon
-                val destLat = if (hasHome) homeLat else idleLat
+                val destLat = if (hasHome) idleTiltLat(homeLat) else idleLat
                 val p = if (discFlyDur > 0L) (elapsed.toFloat() / discFlyDur).coerceIn(0f, 1f) else 1f
                 val e = RiftGlobeConfig.easeInOutCubic(p)
                 camLon = lerpAngle(flyFromLon, destLon, e.toDouble())
@@ -567,8 +569,9 @@ private class RiftGlobeEngine {
                     realHl = 1f
                     idleNodesAlpha = 1f
                     camZoom = RiftGlobeConfig.IDLE_ZOOM
-                    if (!dragging && !hasHome && scale > 0.01f) {
-                        idleLon = (idleLon + (dtMs / 16.67) * 0.14) % 360.0
+                    if (!dragging && scale > 0.01f) {
+                        idleLon += (dtMs / 16.67) * 0.045
+                        if (idleLon > 180.0) idleLon -= 360.0
                         camLon = idleLon
                         camLat = idleLat
                         frameTick++

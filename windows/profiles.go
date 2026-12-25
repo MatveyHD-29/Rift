@@ -394,11 +394,92 @@ func cutLast(value, sep string) (string, string, bool) {
 	return value[:index], value[index+len(sep):], true
 }
 
+func parseSingBoxOutboundObject(ob object, fallbackName string) (profile, bool) {
+	typ, _ := ob["type"].(string)
+	typ = strings.ToLower(strings.TrimSpace(typ))
+	allowed := map[string]bool{
+		"vless": true, "vmess": true, "trojan": true, "shadowsocks": true,
+		"hysteria": true, "hysteria2": true, "tuic": true, "anytls": true,
+		"wireguard": true, "socks": true, "http": true, "shadowtls": true,
+	}
+	if !allowed[typ] {
+		return profile{}, false
+	}
+	host, _ := ob["server"].(string)
+	host = strings.TrimSpace(strings.Trim(host, "[]"))
+	portVal := 0
+	if f, ok := ob["server_port"].(float64); ok {
+		portVal = int(f)
+	}
+	if host == "" || portVal < 1 || portVal > 65535 {
+		return profile{}, false
+	}
+	tag, _ := ob["tag"].(string)
+	tag = strings.TrimSpace(tag)
+	name := fallbackName
+	if name == "" && tag != "" && !strings.EqualFold(tag, "proxy") {
+		name = tag
+	}
+	if name == "" {
+		name = fmt.Sprintf("%s:%d", host, portVal)
+	}
+	clean := object{}
+	for k, v := range ob {
+		if k != "tag" {
+			clean[k] = v
+		}
+	}
+	return newProfile(name, clean), true
+}
+
+func parseJSONObjectProfiles(raw string) []profile {
+	var doc object
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		return nil
+	}
+	remarks, _ := doc["remarks"].(string)
+	remarks = strings.TrimSpace(remarks)
+	if outbounds, ok := doc["outbounds"].([]any); ok {
+		var out []profile
+		for _, item := range outbounds {
+			ob, ok := item.(object)
+			if !ok {
+				continue
+			}
+			if _, hasType := ob["type"]; hasType {
+				fb := ""
+				if len(outbounds) == 1 {
+					fb = remarks
+				}
+				if p, ok := parseSingBoxOutboundObject(ob, fb); ok {
+					out = append(out, p)
+				}
+			} else if _, hasProto := ob["protocol"]; hasProto {
+				if arr := parseXrayJSONArray("[" + raw + "]"); len(arr) > 0 {
+					return arr
+				}
+			}
+		}
+		return out
+	}
+	if _, hasType := doc["type"]; hasType {
+		if p, ok := parseSingBoxOutboundObject(doc, remarks); ok {
+			return []profile{p}
+		}
+	}
+	return nil
+}
+
 func parseProfiles(text string) ([]profile, int) {
 	text = strings.TrimSpace(strings.TrimPrefix(text, "\uFEFF"))
 	if strings.HasPrefix(text, "[") {
 		if xray := parseXrayJSONArray(text); len(xray) > 0 {
 			return xray, 0
+		}
+	}
+	if strings.HasPrefix(text, "{") {
+		if fromJSON := parseJSONObjectProfiles(text); len(fromJSON) > 0 {
+			return fromJSON, 0
 		}
 	}
 	if p, ok := parseWireGuardConf(text); ok {
@@ -410,6 +491,11 @@ func parseProfiles(text string) ([]profile, int) {
 			if strings.HasPrefix(text, "[") {
 				if xray := parseXrayJSONArray(text); len(xray) > 0 {
 					return xray, 0
+				}
+			}
+			if strings.HasPrefix(text, "{") {
+				if fromJSON := parseJSONObjectProfiles(text); len(fromJSON) > 0 {
+					return fromJSON, 0
 				}
 			}
 		}

@@ -464,7 +464,8 @@ internal fun HomeScreen(
                 }
             }
 
-            // Center: 72dp Circular Power Button (clean hairline ring, no decorative glow)
+            // Center: 72dp Circular Power Button (disabled when no servers configured)
+            val canConnect = state.profiles.isNotEmpty() || runtime.connected
             Box(
                 modifier = Modifier.width(76.dp).fillMaxHeight(),
                 contentAlignment = Alignment.Center
@@ -472,7 +473,11 @@ internal fun HomeScreen(
                 Box(
                     modifier = Modifier
                         .size(72.dp)
-                        .graphicsLayer { scaleX = powerScale; scaleY = powerScale }
+                        .graphicsLayer {
+                            scaleX = if (canConnect) powerScale else 1f
+                            scaleY = if (canConnect) powerScale else 1f
+                            alpha = if (canConnect) 1f else 0.40f
+                        }
                         .drawBehind {
                             val baseR = size.minDimension * 0.5f
                             if (isTransitioning && !reducedMotion) {
@@ -492,7 +497,9 @@ internal fun HomeScreen(
                         .clickable(
                             interactionSource = powerInteraction,
                             indication = null,
-                            onClick = triggerToggle
+                            onClick = {
+                                if (canConnect) triggerToggle() else onOpenServers()
+                            }
                         ),
                     contentAlignment = Alignment.Center
                 ) {

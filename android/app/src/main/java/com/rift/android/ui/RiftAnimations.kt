@@ -57,6 +57,7 @@ import kotlin.random.Random
  * perform a synchronized Windows effects.js-style cipher decode sweep.
  */
 val LocalRiftRevealEpoch = compositionLocalOf { 0 }
+val LocalRiftTextAnimEnabled = compositionLocalOf { true }
 
 private val RIFT_CIPHER_GLYPHS = charArrayOf('·', ':', '/', '_', '-', '0', '1', 'a', 'c', 'e', 'o', 'x')
 private var lastRiftWaveMode = -1
@@ -182,21 +183,22 @@ fun CipherRevealText(
     val context = LocalContext.current
     val inPreview = LocalInspectionMode.current
     val epoch = LocalRiftRevealEpoch.current
+    val animEnabled = LocalRiftTextAnimEnabled.current
     var displayed by remember { mutableStateOf(text) }
     var lastKey by remember { mutableStateOf(if (animateOnMount) "" else "$epoch|$text") }
 
-    LaunchedEffect(text, epoch) {
+    LaunchedEffect(text, epoch, animEnabled) {
         val key = "$epoch|$text"
-        if (inPreview || text.isEmpty() || key == lastKey) {
+        if (inPreview || !animEnabled || text.isEmpty() || key == lastKey) {
             lastKey = key
             displayed = text
             return@LaunchedEffect
         }
         lastKey = key
         val scale = RiftGlobeConfig.animatorDurationScale(context)
-        val jitter = ((Random.nextFloat() - 0.5f) * 24f).roundToInt()
-        val autoDur = (368 + (text.length * 4.4f).roundToInt() + jitter).coerceIn(360, 460).toLong()
-        val dur = RiftGlobeConfig.scaledDuration(maxOf(durationMs, autoDur), scale)
+        val jitter = ((Random.nextFloat() - 0.5f) * 18f).roundToInt()
+        val targetDur = (durationMs + jitter).coerceAtLeast(120L)
+        val dur = RiftGlobeConfig.scaledDuration(targetDur, scale)
         if (dur <= 0L) {
             displayed = text
             return@LaunchedEffect
@@ -220,7 +222,7 @@ fun CipherRevealText(
                     done = true
                 } else {
                     val sb = StringBuilder(len)
-                    val tick = (elapsedMs / 36L).toInt()
+                    val tick = (elapsedMs / 30L).toInt()
                     for (i in 0 until len) {
                         val ch = text[i]
                         if (p >= thresholds[i]) {

@@ -79,6 +79,7 @@ data class AppState(
     val theme: String = "dark", // "dark" | "light"
     val appIcon: String = "dark", // "dark" | "light" | "blue" | "metal"
     val speedUnit: String = "bytes", // "bytes" | "bits"
+    val textAnimation: Boolean = true,
     val secureDns: String = "auto", // "auto" | "cloudflare-doh" | "google-doh" | "quad9-doh" | "adguard-doh" | "cloudflare-dot" | "google-dot" | "udp"
     val utlsFingerprint: String = "chrome", // "chrome" | "firefox" | "safari" | "off"
     val tlsFragment: Boolean = false,

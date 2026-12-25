@@ -265,27 +265,24 @@ internal fun SettingsScreen(
                 HorizontalDivider(color = p.lineSubtle)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Единицы скорости", fontSize = 13.5.sp, color = p.ink)
-                    Surface(shape = RoundedCornerShape(RiftRadius.Control), color = p.panel, border = BorderStroke(1.dp, p.line)) {
-                        Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            listOf("bytes" to "Байты", "bits" to "Биты").forEach { (unitKey, unitLabel) ->
-                                val active = state.speedUnit == unitKey
-                                Surface(
-                                    onClick = { repository.update { it.copy(speedUnit = unitKey) } },
-                                    shape = RoundedCornerShape(RiftRadius.Small),
-                                    color = if (active) p.navActiveBg else Color.Transparent,
-                                    border = if (active) BorderStroke(1.dp, p.navActiveBorder) else null
-                                ) {
-                                    Text(
-                                        unitLabel,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (active) p.navActiveInk else p.muted,
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
+                    RiftSegmentedControl(
+                        p = p,
+                        options = listOf("bytes" to "Байты", "bits" to "Биты"),
+                        selectedKey = state.speedUnit,
+                        onSelect = { unitKey -> repository.update { it.copy(speedUnit = unitKey) } },
+                        modifier = Modifier.width(156.dp)
+                    )
+                }
+                HorizontalDivider(color = p.lineSubtle)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Анимация текста", fontSize = 13.5.sp, color = p.ink)
+                    Switch(
+                        checked = state.textAnimation,
+                        onCheckedChange = { enabled ->
+                            repository.update { it.copy(textAnimation = enabled) }
+                            onNotify(if (enabled) "Анимация текста включена" else "Анимация текста отключена")
                         }
-                    }
+                    )
                 }
                 HorizontalDivider(color = p.lineSubtle)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -320,7 +317,11 @@ internal fun SettingsScreen(
                 subtitle = netSub,
                 icon = { tint -> RiftHomeIcon(tint = tint, size = 17.dp) }
             ) {
-                Text("Режим маршрутизации", fontSize = 13.5.sp, color = p.ink)
+                SettingInfoHeader(
+                    p = p,
+                    title = "Режим маршрутизации",
+                    info = "«По правилам» направляет российские домены и выбранные приложения напрямую, а остальной трафик — через VPN. «Всё через VPN» пускает абсолютно весь трафик в туннель."
+                )
                 RiftSegmentedControl(
                     p = p,
                     options = listOf("rules" to "По правилам", "proxy" to "Всё через VPN"),
@@ -332,7 +333,11 @@ internal fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 HorizontalDivider(color = p.lineSubtle)
-                Text("Запасной сервер (при сбое основного)", fontSize = 13.5.sp, color = p.ink)
+                SettingInfoHeader(
+                    p = p,
+                    title = "Запасной сервер",
+                    info = "Если основной сервер перестанет отвечать, Rift автоматически переключит трафик на запасной сервер без обрыва работы."
+                )
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val candidates = listOf("" to "Выключен") + state.profiles
                         .filter { it.id != state.activeProfileId }
@@ -359,7 +364,11 @@ internal fun SettingsScreen(
                     }
                 }
                 HorizontalDivider(color = p.lineSubtle)
-                Text("Защищённый DNS (DoH / DoT)", fontSize = 13.5.sp, color = p.ink)
+                SettingInfoHeader(
+                    p = p,
+                    title = "Защищённый DNS (DoH / DoT)",
+                    info = "Шифрует DNS-запросы через HTTPS или TLS, чтобы провайдер не видел, какие сайты вы открываете, и не мог подменить ответы."
+                )
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
                         "auto" to "Авто (DoH)",
@@ -392,7 +401,11 @@ internal fun SettingsScreen(
                     }
                 }
                 HorizontalDivider(color = p.lineSubtle)
-                Text("TLS-отпечаток (uTLS)", fontSize = 13.5.sp, color = p.ink)
+                SettingInfoHeader(
+                    p = p,
+                    title = "TLS-отпечаток (uTLS)",
+                    info = "Маскирует TLS-рукопожатие VPN под обычный браузер (Chrome, Firefox или Safari), снижая риск обнаружения системами DPI."
+                )
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
                         "chrome" to "Chrome",
@@ -421,9 +434,12 @@ internal fun SettingsScreen(
                     }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(Modifier.weight(1f)) {
-                        Text("TLS Fragment", fontSize = 13.5.sp, color = p.ink)
-                        Text("Фрагментация ClientHello для обхода DPI", fontSize = 11.5.sp, color = p.muted)
+                    Box(Modifier.weight(1f)) {
+                        SettingInfoHeader(
+                            p = p,
+                            title = "TLS Fragment",
+                            info = "Разбивает первый TLS-пакет (ClientHello) на мелкие фрагменты для обхода фильтров DPI по SNI. Включайте, если сервер блокируется при подключении."
+                        )
                     }
                     Switch(
                         checked = state.tlsFragment,
@@ -444,32 +460,16 @@ internal fun SettingsScreen(
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    Surface(shape = RoundedCornerShape(RiftRadius.Control), color = p.panel, border = BorderStroke(1.dp, p.line)) {
-                        Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            listOf("tcp" to "TCP", "urltest" to "URL-test").forEach { (mKey, mLabel) ->
-                                val active = state.pingMode == mKey
-                                Surface(
-                                    onClick = {
-                                        repository.update { it.copy(pingMode = mKey) }
-                                        onNotify("Замер пинга: $mLabel")
-                                    },
-                                    shape = RoundedCornerShape(RiftRadius.Small),
-                                    color = if (active) p.navActiveBg else Color.Transparent,
-                                    border = if (active) BorderStroke(1.dp, p.navActiveBorder) else null
-                                ) {
-                                    Text(
-                                        mLabel,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (active) p.navActiveInk else p.muted,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    RiftSegmentedControl(
+                        p = p,
+                        options = listOf("tcp" to "TCP", "urltest" to "URL-test"),
+                        selectedKey = state.pingMode,
+                        onSelect = { mKey ->
+                            repository.update { it.copy(pingMode = mKey) }
+                            onNotify("Замер пинга: ${if (mKey == "tcp") "TCP" else "URL-test"}")
+                        },
+                        modifier = Modifier.width(164.dp)
+                    )
                 }
             }
         }
@@ -486,6 +486,60 @@ internal fun SettingsScreen(
                     PillBtn(p, "Полный импорт", primary = true, modifier = Modifier.weight(1f), onClick = onImportFull)
                     PillBtn(p, "Полный экспорт", primary = false, modifier = Modifier.weight(1f), onClick = onExportFull)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingInfoHeader(
+    p: RpPalette,
+    title: String,
+    info: String
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(title, fontSize = 13.5.sp, color = p.ink)
+            Surface(
+                onClick = { expanded = !expanded },
+                shape = CircleShape,
+                color = if (expanded) p.elevated else Color.Transparent,
+                border = BorderStroke(1.dp, if (expanded) p.lineStrong else p.line),
+                modifier = Modifier.size(19.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "i",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (expanded) p.ink else p.muted
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(tween(160)) + fadeIn(tween(140)),
+            exit = shrinkVertically(tween(140)) + fadeOut(tween(120))
+        ) {
+            Surface(
+                shape = RoundedCornerShape(RiftRadius.Small),
+                color = p.page,
+                border = BorderStroke(1.dp, p.lineSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = info,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = p.secondary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                )
             }
         }
     }

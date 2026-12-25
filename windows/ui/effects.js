@@ -1,12 +1,14 @@
 "use strict";
 (function () {
   function isReducedMotion() {
+    try {
+      if (localStorage.getItem("rp-text-anim") === "off") return true;
+    } catch {}
     return Boolean(
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
     );
   }
-  if (isReducedMotion()) return;
 
   // Light, low-jitter glyph palette (no heavy block characters)
   const GLYPHS = ["·", ":", "/", "_", "-", "0", "1", "a", "c", "e", "o", "x"];
@@ -434,6 +436,7 @@
   }
 
   function scrambleTextNode(textNode, targetRaw, opts) {
+    if (isReducedMotion()) return;
     if (!textNode || !textNode.isConnected) return;
     const parent = textNode.parentElement;
     if (!parent || !parent.isConnected) return;
@@ -1130,14 +1133,15 @@
     const measuredW = Math.ceil(tip.offsetWidth);
     if (measuredW > 0) tip.style.minWidth = measuredW + "px";
 
+    if (isReducedMotion()) return;
     const chars = [...rawText];
     if (!chars.length || !HAS_ALNUM.test(rawText)) return;
 
     const thresholds = buildClusterThresholds(chars);
-    const duration = Math.min(140, Math.max(100, Math.round(98 + chars.length * 2)));
+    const duration = Math.min(280, Math.max(210, Math.round(195 + chars.length * 6)));
     const start = performance.now();
     let lastStepAt = start;
-    const stepMs = 40;
+    const stepMs = 28;
 
     const renderTipFrame = (progress) => {
       const frag = buildScrambleFragment("", chars, "", thresholds, progress);

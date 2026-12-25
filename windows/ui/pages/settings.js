@@ -98,44 +98,53 @@ function settings() {
     speedSeg.append(segBtn);
   }
 
-  const currentAppIcon = s.appIcon || "dark";
-  const iconChoices = children(element("div", undefined, "app-icon-picker"),
-    ...[["dark", "Тёмная"], ["light", "Светлая"], ["blue", "Синяя"], ["metal", "Металл"]].map(([key, label]) => {
-      const preview = element("span", undefined, "app-icon-preview");
-      preview.setAttribute("aria-hidden", "true");
-      preview.append(createRiftLogoSvg(key, 36));
-      const textEl = element("span", label, "app-icon-label");
-      const btn = children(
-        element("button", undefined, "app-icon-opt" + (currentAppIcon === key ? " active" : "")),
-        preview,
-        textEl
-      );
-      btn.type = "button";
-      btn.setAttribute("aria-pressed", String(currentAppIcon === key));
-      btn.addEventListener("click", () => {
-        applyAppIcon(key);
-        run({action: "app-icon", value: key}, `Иконка изменена: ${label}`, true);
-      });
-      return btn;
-    })
-  );
-  const iconRow = children(element("div", undefined, "setting setting-stack"),
-    element("span", "Иконка приложения"),
-    iconChoices
-  );
-
   const currentVer = $("app-version-pill")?.dataset.version || availableUpdate?.currentVersion || "1.1.4";
   const updateStatusText = availableUpdate?.available
     ? `Доступна новая версия v${availableUpdate.latestVersion}`
     : `Текущая версия v${currentVer}`;
 
+  const textAnimToggle = element("input");
+  textAnimToggle.type = "checkbox";
+  textAnimToggle.checked = (() => { try { return localStorage.getItem("rp-text-anim") !== "off"; } catch { return true; } })();
+  textAnimToggle.addEventListener("change", () => {
+    try { localStorage.setItem("rp-text-anim", textAnimToggle.checked ? "on" : "off"); } catch {}
+    notify(textAnimToggle.checked ? "Анимация текста включена" : "Анимация текста отключена", false, true);
+  });
+
   const appCard = panel("Приложение и внешний вид",
     setting("Единицы измерения скорости", speedSeg),
-    iconRow,
+    setting("Анимация текста", textAnimToggle),
     setting("Запускать Rift вместе с Windows", autoStart),
     setting("Автообновление подписок", subInterval)
   );
   appCard.classList.add("settings-card");
+
+  const settingWithInfo = (label, control, infoText) => {
+    const row = setting(label, control);
+    if (!infoText) return row;
+    const labelEl = row.firstElementChild;
+    const wrap = element("div", undefined, "setting-wrap");
+    const infoBox = element("div", infoText, "setting-info-box");
+    infoBox.hidden = true;
+    const infoBtn = element("button", "i", "setting-info-btn");
+    infoBtn.type = "button";
+    infoBtn.setAttribute("aria-label", `Подробнее: ${label}`);
+    infoBtn.setAttribute("aria-expanded", "false");
+    infoBtn.title = infoText;
+    infoBtn.addEventListener("click", e => {
+      e.stopPropagation();
+      const open = infoBox.hidden;
+      infoBox.hidden = !open;
+      infoBtn.setAttribute("aria-expanded", String(open));
+      infoBtn.classList.toggle("active", open);
+    });
+    if (labelEl) {
+      const labelGroup = children(element("div", undefined, "setting-label-group"), labelEl, infoBtn);
+      row.prepend(labelGroup);
+    }
+    wrap.append(row, infoBox);
+    return wrap;
+  };
 
   const fallbackOptions = {"": "Выключен"};
   for (const p of (s.profiles || [])) {
@@ -152,16 +161,16 @@ function settings() {
   );
 
   const netCard = panel("Сеть и производительность",
-    setting("Режим подключения", capture),
-    setting("Запасной сервер (автопереключение при сбое)", fallbackSelect),
-    setting("Защищённый DNS (DoH / DoT)", secureDns),
-    setting("Стратегия DNS", dnsStrategy),
-    setting("TLS-отпечаток (uTLS)", utlsFp),
-    setting("TLS Fragment (обход DPI для TLS)", tlsFragment),
-    setting("Строгая маршрутизация TUN (strictRoute)", strictRoute),
-    setting("Стек TUN", tunStack),
-    setting("MTU для TUN", tunMtu),
-    setting("Подробный debug-журнал ядра (снижает скорость)", debugLog),
+    settingWithInfo("Режим подключения", capture, "Системный прокси перенаправляет браузеры и программы без прав администратора. TUN перехватывает весь трафик системы (включая игры и UDP), требуются права администратора. Локальный режим просто открывает прокси на 127.0.0.1."),
+    settingWithInfo("Запасной сервер", fallbackSelect, "Если основной сервер перестанет отвечать, Rift автоматически переключит трафик на запасной сервер без обрыва работы."),
+    settingWithInfo("Защищённый DNS (DoH / DoT)", secureDns, "Шифрует DNS-запросы через HTTPS или TLS, чтобы провайдер не видел, какие сайты вы открываете, и не мог подменить ответы."),
+    settingWithInfo("Стратегия DNS", dnsStrategy, "Определяет, использовать ли IPv4 и IPv6. Рекомендуется «Предпочитать IPv4» для максимальной стабильности и защиты от утечек IPv6."),
+    settingWithInfo("TLS-отпечаток (uTLS)", utlsFp, "Маскирует TLS-рукопожатие VPN под обычный браузер (Chrome, Firefox или Safari), снижая риск обнаружения системами DPI."),
+    settingWithInfo("TLS Fragment", tlsFragment, "Разбивает первый TLS-пакет (ClientHello) на мелкие фрагменты, чтобы обойти фильтры DPI по SNI. Включайте, если сервер блокируется при подключении."),
+    settingWithInfo("Строгая маршрутизация TUN", strictRoute, "Блокирует утечки трафика в обход VPN-туннеля в режиме TUN, при этом сохраняя доступ к локальной сети и роутеру."),
+    settingWithInfo("Стек TUN", tunStack, "Сетевой стек виртуального адаптера. «Mixed» — оптимальный баланс скорости и совместимости; «gVisor» — безопасный fallback при проблемах с системным стеком."),
+    settingWithInfo("MTU для TUN", tunMtu, "Максимальный размер сетевого пакета. 1400 подходит для большинства сетей; при проблемах на мобильном интернете можно снизить до 1280."),
+    settingWithInfo("Подробный debug-журнал ядра", debugLog, "Записывает детальную отладку sing-box. Включайте только для диагностики — в обычной работе немного снижает скорость."),
     element("p", "TUN запускается с правами администратора. Локальный режим открывает прокси на 127.0.0.1.", "setting-note")
   );
   netCard.classList.add("settings-card");
@@ -243,8 +252,11 @@ function settings() {
     }
   });
 
+  const updateBanner = children(element("section", undefined, "panel settings-card update-top-card"),
+    updateRow
+  );
+
   const systemCard = panel("Система и резервная копия",
-    updateRow,
     setting("Резервная копия", children(element("div", undefined, "actions"), backupImportBtn, backupExportBtn)),
     children(element("div", undefined, "actions"),
       button("Ярлык на рабочем столе", async () => {
@@ -295,5 +307,5 @@ function settings() {
     grid.append(systemCard);
   }
 
-  return [children(element("div", undefined, "settings-shell"), tabsBar, grid)];
+  return [children(element("div", undefined, "settings-shell"), updateBanner, tabsBar, grid)];
 }

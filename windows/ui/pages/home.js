@@ -52,7 +52,9 @@ function updateHomeConnectButton() {
   const running = Boolean(current.running);
   const status = current.status || (running ? "connected" : "disconnected");
   const isConnecting = status === "connecting";
-  btn.disabled = isConnecting;
+  const hasServers = (model.settings?.profiles || []).length > 0;
+  btn.disabled = isConnecting || (!hasServers && status !== "connected");
+  btn.title = (!hasServers && status !== "connected") ? "Сначала добавьте сервер" : "";
   btn.classList.toggle("connected", status === "connected");
   btn.classList.toggle("connecting", isConnecting);
   btn.classList.toggle("error", status === "error");
@@ -60,6 +62,8 @@ function updateHomeConnectButton() {
     btn.textContent = "Подключение…";
   } else if (status === "connected") {
     btn.textContent = "Отключить";
+  } else if (!hasServers) {
+    btn.textContent = "Нет серверов";
   } else if (status === "error") {
     btn.textContent = "Повторить";
   } else {

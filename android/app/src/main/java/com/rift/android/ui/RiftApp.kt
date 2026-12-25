@@ -237,7 +237,10 @@ fun RiftApp(
                 else -> "Настройки"
             }
             val logoStyle = if (p.isDark) "dark" else "light"
-            CompositionLocalProvider(LocalRiftRevealEpoch provides revealEpoch) {
+            CompositionLocalProvider(
+                LocalRiftRevealEpoch provides revealEpoch,
+                LocalRiftTextAnimEnabled provides state.textAnimation
+            ) {
             Column(Modifier.fillMaxSize()) {
                 // Compact mobile Rift header (1:1 with mockup: R mark + CipherRevealText title + contextual ⚡ / +)
                 Row(
