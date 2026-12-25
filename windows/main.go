@@ -47,6 +47,11 @@ type application struct {
 	connStatus    string
 	connError     string
 	connectCancel context.CancelFunc
+	probeMu       sync.Mutex
+	probeCore     *engine
+	probeGen      uint64
+	probeTimer    *time.Timer
+	stateGen      uint64
 }
 
 func (app *application) setConnStatus(status, errMsg string) {
@@ -217,6 +222,7 @@ func main() {
 		}
 	}
 	close(stopAuto)
+	app.stopProbeEngine()
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	if app.core != nil {
@@ -357,6 +363,7 @@ func writeStateAtomically(dir string, raw []byte, hooks *stateWriteHooks) error 
 }
 
 func (app *application) save() error {
+	app.stateGen++
 	raw, err := json.MarshalIndent(app.state, "", "  ")
 	if err != nil {
 		return err

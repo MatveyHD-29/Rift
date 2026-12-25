@@ -8,6 +8,7 @@ import (
 )
 
 func (app *application) startConnectAsync() {
+	app.stopProbeEngine()
 	app.mu.Lock()
 	if app.connectCancel != nil {
 		app.connectCancel()

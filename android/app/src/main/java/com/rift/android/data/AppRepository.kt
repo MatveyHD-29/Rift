@@ -3,6 +3,7 @@ package com.rift.android.data
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
+import com.rift.android.vpn.ClashApiClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,14 +20,16 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
+import java.net.ServerSocket
 import java.net.URL
 import java.security.MessageDigest
 import java.time.Instant
+import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 class AppRepository(private val context: Context) {
 
@@ -34,7 +37,7 @@ class AppRepository(private val context: Context) {
         const val PING_TEST_HOST = "cp.cloudflare.com"
         const val PING_TEST_PATH = "/generate_204"
         const val PING_TEST_URL = "http://$PING_TEST_HOST$PING_TEST_PATH"
-        const val PING_TIMEOUT_MS = 3500
+        const val PING_TIMEOUT_MS = 5000
         @Volatile private var instance: AppRepository? = null
         fun getInstance(context: Context): AppRepository {
             return instance ?: synchronized(this) {
@@ -48,6 +51,15 @@ class AppRepository(private val context: Context) {
         Thread(r, "rp-state-io").apply { isDaemon = true }
     }
     private val pingSem = Semaphore(4)
+    private val stateGen = AtomicLong(0L)
+    private val probeLock = Any()
+    private val probeScheduler = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "rp-probe-idle").apply { isDaemon = true }
+    }
+    private var probeProcess: Process? = null
+    private var probeClash: ClashApiClient? = null
+    private var probeGen: Long = -1L
+    private var probeIdleFuture: ScheduledFuture<*>? = null
     private val stateFile = File(context.filesDir, "state.json")
     private val _state = MutableStateFlow(load())
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -85,6 +97,7 @@ class AppRepository(private val context: Context) {
         val next = synchronized(stateLock) {
             val updated = transform(_state.value)
             _state.value = updated
+            stateGen.incrementAndGet()
             updated
         }
         saveExecutor.execute {
@@ -222,47 +235,96 @@ class AppRepository(private val context: Context) {
         sub.name to parsed.size
     }
 
+    fun stopProbeCore() {
+        synchronized(probeLock) {
+            probeIdleFuture?.cancel(false)
+            probeIdleFuture = null
+            runCatching { probeProcess?.destroy() }
+            runCatching { probeProcess?.destroyForcibly() }
+            probeProcess = null
+            probeClash = null
+            probeGen = -1L
+        }
+    }
+
+    private fun ensureProbeClash(): ClashApiClient? {
+        val currentGen = stateGen.get()
+        synchronized(probeLock) {
+            val existingProc = probeProcess
+            val existingApi = probeClash
+            if (existingProc != null && existingProc.isAlive && existingApi != null && probeGen == currentGen) {
+                probeIdleFuture?.cancel(false)
+                probeIdleFuture = probeScheduler.schedule({ stopProbeCore() }, 30, TimeUnit.SECONDS)
+                return existingApi
+            }
+            probeIdleFuture?.cancel(false)
+            probeIdleFuture = null
+            runCatching { existingProc?.destroy() }
+            runCatching { existingProc?.destroyForcibly() }
+            probeProcess = null
+            probeClash = null
+
+            val sbBin = File(context.applicationInfo.nativeLibraryDir, "libsingbox.so")
+            if (!sbBin.exists()) return null
+
+            val proxyPort = runCatching { ServerSocket(0).use { it.localPort } }.getOrNull() ?: return null
+            val apiPort = runCatching { ServerSocket(0).use { it.localPort } }.getOrNull() ?: return null
+            val apiSecret = UUID.randomUUID().toString().replace("-", "")
+            val probeState = _state.value.copy(routing = RoutingState())
+            val (configJson, _) = SingBoxCompiler.compileSingBoxConfig(
+                probeState, proxyPort, apiPort, apiSecret, cacheDbPath = "", useLocalDirectFallback = true
+            )
+            val cfgFile = File(context.filesDir, "sing-box-probe.json")
+            cfgFile.writeText(configJson)
+
+            val pb = ProcessBuilder(sbBin.absolutePath, "run", "-c", cfgFile.absolutePath)
+                .directory(context.filesDir)
+                .redirectErrorStream(true)
+            pb.environment()["GOGC"] = "50"
+            pb.environment()["GOMEMLIMIT"] = "64MiB"
+            val proc = runCatching { pb.start() }.getOrNull() ?: return null
+            Thread({ runCatching { proc.inputStream.bufferedReader().use { it.readText() } } }, "rp-probe-drain").apply {
+                isDaemon = true
+                start()
+            }
+            val api = ClashApiClient().apply { configure(apiPort, proxyPort, apiSecret) }
+            var ready = false
+            for (i in 0 until 30) {
+                if (!proc.isAlive) break
+                if (api.get("/version", readTimeoutMs = 500) != null) {
+                    ready = true
+                    break
+                }
+                runCatching { Thread.sleep(100) }
+            }
+            if (!ready) {
+                runCatching { proc.destroyForcibly() }
+                return null
+            }
+            probeProcess = proc
+            probeClash = api
+            probeGen = currentGen
+            probeIdleFuture = probeScheduler.schedule({ stopProbeCore() }, 30, TimeUnit.SECONDS)
+            return api
+        }
+    }
+
     suspend fun pingProfile(profile: Profile): String = withContext(Dispatchers.IO) {
         pingSem.withPermit {
             _pings.value = _pings.value + (profile.id to "…")
-            val mode = _state.value.pingMode
             val vpnProbe = VpnProbeBridge.delegate
             val vpnConnected = vpnProbe?.isConnected() == true
             val isActive = profile.id == _state.value.activeProfileId
-            val isUdpProto = profile.type.lowercase() in setOf("hysteria2", "hysteria", "wireguard", "tuic")
 
             val result = runCatching {
-                // Mode "urltest" (warm unified-delay HTTP 204 on active tunnel) or UDP-only protocols while connected:
-                // Avoids double-tunneling (app is excluded from TUN) and excludes cold TCP/TLS handshake on active node.
-                if (vpnConnected && (mode == "urltest" || isUdpProto)) {
-                    if (isActive) {
-                        val unifiedMs = vpnProbe!!.measureActiveUnifiedDelay()
-                        if (unifiedMs > 0) return@runCatching "$unifiedMs мс"
-                    }
-                    val clashMs = vpnProbe!!.measureProxyDelay("node-${profile.id}")
-                    if (clashMs > 0) return@runCatching "$clashMs мс"
+                val ms = if (vpnConnected) {
+                    val activeMs = if (isActive) vpnProbe!!.measureActiveUnifiedDelay() else 0
+                    if (activeMs > 0) activeMs else vpnProbe!!.measureProxyDelay("node-${profile.id}")
+                } else {
+                    ensureProbeClash()?.measureProxyDelay("node-${profile.id}") ?: 0
                 }
-
-                // Resolve DNS strictly BEFORE starting the timer so cold DNS lookup does not inflate RTT.
-                val resolvedAddr = InetAddress.getByName(profile.server)
-
-                if (isUdpProto) {
-                    val start = android.os.SystemClock.elapsedRealtime()
-                    val ok = resolvedAddr.isReachable(2500)
-                    if (ok) {
-                        val ms = (android.os.SystemClock.elapsedRealtime() - start).coerceAtLeast(1)
-                        return@runCatching "$ms мс"
-                    }
-                }
-
-                // Pure 1-RTT TCP connect (TCPing) to resolved IP:port (bypasses TUN because app is excluded)
-                val start = android.os.SystemClock.elapsedRealtime()
-                Socket().use { sock ->
-                    sock.connect(InetSocketAddress(resolvedAddr, profile.serverPort), PING_TIMEOUT_MS)
-                }
-                val ms = (android.os.SystemClock.elapsedRealtime() - start).coerceAtLeast(1)
-                "$ms мс"
-            }.getOrDefault("ошибка")
+                if (ms > 0) "$ms мс" else "недоступен"
+            }.getOrDefault("недоступен")
             _pings.value = _pings.value + (profile.id to result)
             result
         }

@@ -375,17 +375,30 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 		if idx >= 0 {
 			target = app.state.Profiles[idx]
 		}
+		activeCore := app.core
 		app.mu.Unlock()
 		if idx < 0 {
 			respond(w, 400, object{"error": "Сервер не найден"})
 			return
 		}
-		delay, err := tcpPingProfile(r.Context(), target)
+		nodeTag := "node-" + target.ID
+		var delay int
+		var err error
+		if activeCore != nil && activeCore.running() {
+			delay, err = activeCore.testProxyDelay(r.Context(), nodeTag, urlTestTimeoutMs)
+		} else {
+			probeEng, pErr := app.ensureProbeEngine(r.Context())
+			if pErr != nil {
+				err = pErr
+			} else {
+				delay, err = probeEng.testProxyDelay(r.Context(), nodeTag, urlTestTimeoutMs)
+			}
+		}
 		if err != nil {
 			respond(w, 400, object{"error": err.Error()})
 			return
 		}
-		respond(w, 200, object{"delay": delay, "mode": "tcp"})
+		respond(w, 200, object{"delay": delay, "mode": "urltest"})
 		return
 	}
 	if input.Action == "connect" {

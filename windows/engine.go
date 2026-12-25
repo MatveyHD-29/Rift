@@ -58,6 +58,28 @@ type engine struct {
 	downTotal   atomic.Int64
 	upTotal     atomic.Int64
 	apiFailures atomic.Int32
+	releaseSys  func()
+}
+
+const (
+	urlTestEndpoint  = "http://www.gstatic.com/generate_204"
+	urlTestTimeoutMs = 5000
+)
+
+func (e *engine) testProxyDelay(ctx context.Context, tag string, timeoutMs int) (int, error) {
+	if timeoutMs <= 0 {
+		timeoutMs = urlTestTimeoutMs
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs+1500)*time.Millisecond)
+	defer cancel()
+	var resp struct {
+		Delay int `json:"delay"`
+	}
+	path := fmt.Sprintf("/proxies/%s/delay?url=%s&timeout=%d", url.PathEscape(tag), url.QueryEscape(urlTestEndpoint), timeoutMs)
+	if err := e.call(reqCtx, path, &resp); err != nil || resp.Delay <= 0 {
+		return 0, errors.New("сервер недоступен")
+	}
+	return resp.Delay, nil
 }
 
 func (e *engine) running() bool {
@@ -164,11 +186,14 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 		return nil, err
 	}
 	started := false
-	var releaseSystemProxy func()
 	defer func() {
 		if !started {
-			if releaseSystemProxy != nil {
-				releaseSystemProxy()
+			e.mu.Lock()
+			rel := e.releaseSys
+			e.releaseSys = nil
+			e.mu.Unlock()
+			if rel != nil {
+				rel()
 			}
 			_ = os.RemoveAll(e.dir)
 		}
@@ -214,12 +239,6 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 		e.cmd.Env = coreEnv
 	}
 	prepareCore(e.cmd)
-	if s.Capture == "system" {
-		releaseSystemProxy, err = activateSystemProxy(app.dir, loopback(e.port))
-		if err != nil {
-			return nil, err
-		}
-	}
 	pipeR, pipeW, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -259,8 +278,12 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 		e.err = e.cmd.Wait()
 		_ = os.Remove(pidFile)
 		<-scanned
-		if releaseSystemProxy != nil {
-			releaseSystemProxy()
+		e.mu.Lock()
+		rel := e.releaseSys
+		e.releaseSys = nil
+		e.mu.Unlock()
+		if rel != nil {
+			rel()
 		}
 		_ = os.RemoveAll(e.dir)
 		close(e.done)
@@ -284,8 +307,185 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 		case <-ticker.C:
 			var version object
 			if e.call(ctx, "/version", &version) == nil {
+				if err := e.verifyServerReachable(ctx, s); err != nil {
+					e.stop()
+					return nil, err
+				}
+				if s.Capture == "system" {
+					rel, err := activateSystemProxy(app.dir, loopback(e.port))
+					if err != nil {
+						e.stop()
+						return nil, err
+					}
+					e.mu.Lock()
+					e.releaseSys = rel
+					e.mu.Unlock()
+					if !e.running() {
+						e.mu.Lock()
+						r := e.releaseSys
+						e.releaseSys = nil
+						e.mu.Unlock()
+						if r != nil {
+							r()
+						}
+						return nil, fmt.Errorf("ядро неожиданно остановилось")
+					}
+				}
 				e.startedAt = time.Now()
 				go e.streamTraffic()
+				return e, nil
+			}
+		}
+	}
+}
+
+func (e *engine) verifyServerReachable(ctx context.Context, s state) error {
+	if s.ActiveProfile == "" {
+		return nil
+	}
+	primaryTag := "node-" + s.ActiveProfile
+	if _, err := e.testProxyDelay(ctx, primaryTag, urlTestTimeoutMs); err == nil {
+		return nil
+	}
+	if s.FallbackProfile != "" && s.FallbackProfile != s.ActiveProfile {
+		fallbackTag := "node-" + s.FallbackProfile
+		if _, err := e.testProxyDelay(ctx, fallbackTag, urlTestTimeoutMs); err == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("сервер недоступен или заблокирован (нет ответа через туннель)")
+}
+
+func (app *application) stopProbeEngine() {
+	app.probeMu.Lock()
+	if app.probeTimer != nil {
+		app.probeTimer.Stop()
+		app.probeTimer = nil
+	}
+	old := app.probeCore
+	app.probeCore = nil
+	app.probeMu.Unlock()
+	if old != nil {
+		old.stop()
+	}
+}
+
+func (app *application) ensureProbeEngine(ctx context.Context) (*engine, error) {
+	app.mu.Lock()
+	cfgState := app.state
+	gen := app.stateGen
+	app.mu.Unlock()
+
+	app.probeMu.Lock()
+	defer app.probeMu.Unlock()
+
+	if app.probeCore != nil && app.probeCore.running() && app.probeGen == gen {
+		if app.probeTimer != nil {
+			app.probeTimer.Reset(30 * time.Second)
+		}
+		return app.probeCore, nil
+	}
+	if app.probeCore != nil {
+		app.probeCore.stop()
+		app.probeCore = nil
+	}
+	if app.probeTimer != nil {
+		app.probeTimer.Stop()
+		app.probeTimer = nil
+	}
+	probeState := cfgState
+	probeState.Capture = "local"
+	probeState.ActiveProfile = ""
+	probeState.FallbackProfile = ""
+	probeState.Routing = routingState{}
+
+	probeEng, err := app.startProbeOnlyEngine(ctx, probeState)
+	if err != nil {
+		return nil, err
+	}
+	app.probeCore = probeEng
+	app.probeGen = gen
+	app.probeTimer = time.AfterFunc(30*time.Second, func() {
+		app.stopProbeEngine()
+	})
+	return probeEng, nil
+}
+
+func (app *application) startProbeOnlyEngine(ctx context.Context, s state) (*engine, error) {
+	port, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	apiPort, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	for apiPort == port {
+		apiPort, err = freePort()
+		if err != nil {
+			return nil, err
+		}
+	}
+	apiDialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
+	e := &engine{
+		done:      make(chan struct{}),
+		port:      port,
+		apiPort:   apiPort,
+		secret:    randomID(),
+		apiClient: &http.Client{Transport: &http.Transport{MaxIdleConns: 8, DialContext: apiDialer.DialContext}},
+	}
+	compiled := compile(s, e.port, e.apiPort, e.secret)
+	if _, err := os.Stat(app.binary); err != nil {
+		return nil, fmt.Errorf("рядом с Rift не найден sing-box")
+	}
+	e.dir, err = os.MkdirTemp(filepath.Join(app.dir), "probe-")
+	if err != nil {
+		return nil, err
+	}
+	started := false
+	defer func() {
+		if !started {
+			_ = os.RemoveAll(e.dir)
+		}
+	}()
+	configFile := filepath.Join(e.dir, "config.json")
+	payload, err := json.Marshal(compiled.Config)
+	if err != nil {
+		return nil, err
+	}
+	if err = os.WriteFile(configFile, payload, 0600); err != nil {
+		return nil, err
+	}
+	e.cmd = exec.Command(app.binary, "run", "-c", configFile)
+	e.cmd.Dir = e.dir
+	prepareCore(e.cmd)
+	if err := e.cmd.Start(); err != nil {
+		return nil, err
+	}
+	assignCoreJob(e.cmd.Process)
+	go func() {
+		e.err = e.cmd.Wait()
+		_ = os.RemoveAll(e.dir)
+		close(e.done)
+	}()
+	started = true
+	deadline := time.NewTimer(4 * time.Second)
+	ticker := time.NewTicker(80 * time.Millisecond)
+	defer deadline.Stop()
+	defer ticker.Stop()
+	for {
+		select {
+		case <-e.done:
+			return nil, fmt.Errorf("пробное ядро не запустилось")
+		case <-ctx.Done():
+			e.stop()
+			return nil, ctx.Err()
+		case <-deadline.C:
+			e.stop()
+			return nil, fmt.Errorf("пробное ядро не ответило")
+		case <-ticker.C:
+			var version object
+			if e.call(ctx, "/version", &version) == nil {
 				return e, nil
 			}
 		}

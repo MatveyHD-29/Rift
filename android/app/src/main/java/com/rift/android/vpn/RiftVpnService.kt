@@ -261,6 +261,7 @@ class RiftVpnService : VpnService() {
         try {
             withTimeout(20_000L) {
                 val repo = AppRepository.getInstance(applicationContext)
+                repo.stopProbeCore()
                 val state = repo.state.value
                 activeFallbackId = state.fallbackProfileId
                 routeLabels = buildMap {
@@ -327,6 +328,16 @@ class RiftVpnService : VpnService() {
                 if (!ready) {
                     val tail = synchronized(logLines) { logLines.takeLast(4).joinToString("\n") }
                     error("Ядро не запустилось: $tail")
+                }
+
+                if (state.activeProfileId.isNotBlank()) {
+                    var reachable = clashApi.measureProxyDelay("node-${state.activeProfileId}") > 0
+                    if (!reachable && state.fallbackProfileId.isNotBlank() && state.fallbackProfileId != state.activeProfileId) {
+                        reachable = clashApi.measureProxyDelay("node-${state.fallbackProfileId}") > 0
+                    }
+                    if (!reachable) {
+                        error("Сервер недоступен или заблокирован (нет ответа через туннель)")
+                    }
                 }
 
                 val builder = Builder()
