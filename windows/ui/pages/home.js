@@ -1,5 +1,72 @@
 "use strict";
 
+function homeGlobeIconSvg() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.5");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("home-inline-icon");
+  for (const [tag, attrs] of [
+    ["circle", {cx: "12", cy: "12", r: "9"}],
+    ["path", {d: "M3.6 9h16.8"}],
+    ["path", {d: "M3.6 15h16.8"}],
+    ["path", {d: "M12 3a13 13 0 0 1 0 18"}],
+    ["path", {d: "M12 3a13 13 0 0 0 0 18"}]
+  ]) {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.appendChild(el);
+  }
+  return svg;
+}
+
+function homeChevronSvg() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.5");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("node-pill-chev");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M9 6l6 6-6 6");
+  svg.appendChild(path);
+  return svg;
+}
+
+function updateHomeConnectButton() {
+  const btn = $("home-connect-btn");
+  if (!btn) return;
+  const running = Boolean(current.running);
+  const status = current.status || (running ? "connected" : "disconnected");
+  const isConnecting = status === "connecting";
+  btn.disabled = isConnecting;
+  btn.classList.toggle("connected", status === "connected");
+  btn.classList.toggle("connecting", isConnecting);
+  btn.classList.toggle("error", status === "error");
+  if (isConnecting) {
+    btn.textContent = "Подключение…";
+  } else if (status === "connected") {
+    btn.textContent = "Отключить";
+  } else if (status === "error") {
+    btn.textContent = "Повторить";
+  } else {
+    btn.textContent = "Подключить";
+  }
+}
+
 function updateHomeGlobeHUD() {
   const running = Boolean(current.running);
   const fallbackActive = running && Boolean(current.fallbackActive);
@@ -13,11 +80,15 @@ function updateHomeGlobeHUD() {
   if (!running) ensureUserGeo();
   const coordsEl = $("home-globe-coords");
   const pillEl = $("home-node-pill");
+  const badgeEl = document.querySelector(".globe-badge");
   const badgeTextEl = document.querySelector(".globe-badge span:last-child");
+  if (badgeEl) {
+    badgeEl.classList.toggle("disconnected", !running);
+  }
   if (badgeTextEl) {
     badgeTextEl.textContent = running
       ? (fallbackActive ? "Туннель активен · Запасной" : "Туннель активен")
-      : (userGeo?.country ? `Отключено · ${userGeo.country}` : "Отключено");
+      : "Отключено";
   }
   if (coordsEl) {
     if (running) {
@@ -30,31 +101,26 @@ function updateHomeGlobeHUD() {
     }
   }
   if (pillEl) {
-    if (running && active) {
-      const flag = window.RouteGlobe ? window.RouteGlobe.countryFlag(geo?.countryCode) : "🌐";
+    if (active) {
       const proto = active.outbound?.type === "socks" ? "SOCKS5" : (active.outbound?.type || "").toUpperCase();
       const loc = geo ? [geo.city, geo.country].filter(Boolean).join(", ") : (active.outbound?.server || "");
+      const meta = [proto, loc].filter(Boolean).join(" · ");
       pillEl.replaceChildren(
-        element("span", flag),
+        homeGlobeIconSvg(),
         element("strong", active.name),
-        element("span", `${loc} · ${proto}`, "small")
-      );
-    } else if (userGeo && userGeo.country) {
-      const uFlag = window.RouteGlobe ? window.RouteGlobe.countryFlag(userGeo.countryCode) : "🌐";
-      const subParts = [userGeo.city, active ? `Выбран: ${active.name}` : "Без VPN"].filter(Boolean);
-      pillEl.replaceChildren(
-        element("span", uFlag),
-        element("strong", userGeo.country),
-        element("span", subParts.join(" · "), "small")
+        element("span", meta, "small node-pill-meta"),
+        homeChevronSvg()
       );
     } else {
       pillEl.replaceChildren(
-        element("span", "🌐"),
-        element("strong", "Без VPN"),
-        element("span", active ? `Выбран: ${active.name}` : "Подключитесь к серверу", "small")
+        homeGlobeIconSvg(),
+        element("strong", "Сервер не выбран"),
+        element("span", "Добавить сервер", "small node-pill-meta"),
+        homeChevronSvg()
       );
     }
   }
+  updateHomeConnectButton();
 }
 
 function buildGlobePayload(active, running) {
@@ -143,16 +209,15 @@ function home() {
   const proto = selected?.outbound?.type ? (selected.outbound.type === "socks" ? "SOCKS5" : selected.outbound.type.toUpperCase()) : "—";
   const activeGeo = geoForProfile(selected);
   const coords = activeGeo ? {lat: activeGeo.lat, lon: activeGeo.lon} : (window.RouteGlobe ? window.RouteGlobe.coordsForName(selected?.name) : {lat: 50.11, lon: 14.43});
-  const flag = window.RouteGlobe ? window.RouteGlobe.countryFlag(activeGeo?.countryCode) : "🌐";
   const locText = activeGeo ? [activeGeo.city, activeGeo.country].filter(Boolean).join(", ") : (selected?.outbound?.server || "");
 
   if (!running) ensureUserGeo();
-  // 1. Dotted Globe Hero Panel (clean HUD, no duplicate connect button)
+  // 1. Dotted Globe Hero Panel (clean instrument HUD)
   const globePanel = element("section", undefined, "globe-panel");
   const canvas = element("canvas", undefined, "globe-canvas");
   const badge = children(element("div", undefined, "globe-badge" + (running ? "" : " disconnected")),
     element("span", undefined, "globe-badge-dot"),
-    element("span", running ? "Туннель активен" : (userGeo?.country ? `Отключено · ${userGeo.country}` : "Отключено")));
+    element("span", running ? "Туннель активен" : "Отключено"));
   const coordsText = running
     ? formatCoords(coords.lat, coords.lon)
     : (userGeo && Number.isFinite(userGeo.lat) && Number.isFinite(userGeo.lon) ? formatCoords(userGeo.lat, userGeo.lon) : "—");
@@ -160,20 +225,12 @@ function home() {
   coordsPill.id = "home-globe-coords";
   const hudTop = children(element("div", undefined, "globe-hud-top"), badge, coordsPill);
 
-  const nodePill = running
-    ? children(element("div", undefined, "node-pill node-pill-btn"),
-        element("span", flag),
-        element("strong", selected?.name || "Сервер не выбран"),
-        element("span", selected ? `${locText} · ${proto}` : "Нажмите, чтобы добавить сервер", "small"))
-    : (userGeo && userGeo.country
-      ? children(element("div", undefined, "node-pill node-pill-btn"),
-          element("span", window.RouteGlobe ? window.RouteGlobe.countryFlag(userGeo.countryCode) : "🌐"),
-          element("strong", userGeo.country),
-          element("span", [userGeo.city, selected ? `Выбран: ${selected.name}` : "Без VPN"].filter(Boolean).join(" · "), "small"))
-      : children(element("div", undefined, "node-pill node-pill-btn"),
-          element("span", "🌐"),
-          element("strong", "Без VPN"),
-          element("span", selected ? `Выбран: ${selected.name}` : "Подключитесь к серверу", "small")));
+  const nodeMeta = selected ? [proto, locText].filter(Boolean).join(" · ") : "Добавить сервер";
+  const nodePill = children(element("div", undefined, "node-pill node-pill-btn"),
+    homeGlobeIconSvg(),
+    element("strong", selected?.name || "Сервер не выбран"),
+    element("span", nodeMeta, "small node-pill-meta"),
+    homeChevronSvg());
   nodePill.id = "home-node-pill";
   nodePill.setAttribute("role", "button");
   nodePill.setAttribute("tabindex", "0");
@@ -238,13 +295,25 @@ function home() {
   const telemetry = children(element("section", undefined, "telemetry-grid"), downCard, upCard, pingCard);
   telemetry.id = "home-telemetry";
 
-  // 3. Compact Mode Bar (zero scroll, clean selectors only)
+  // 3. Balanced Instrument Control Bar (mode, capture + primary connect action)
   const mode = select(modeLabels, s.mode, value => run({action: "mode", value}));
   const capture = select(captureLabels, s.capture, value => run({action: "listen", value}));
   for (const field of [mode, capture]) field.disabled = running || !field.options.length;
-  const modeBar = children(element("section", undefined, "home-mode-bar"),
-    mode,
+  const modeField = children(element("div", undefined, "home-control-group"),
+    element("span", "Режим", "home-control-label"),
+    mode);
+  const captureField = children(element("div", undefined, "home-control-group"),
+    element("span", "Перехват", "home-control-label"),
     capture);
+  const controlsWrap = children(element("div", undefined, "home-mode-controls"), modeField, captureField);
+  const connectBtn = element("button", running ? "Отключить" : "Подключить", "home-connect-btn primary");
+  connectBtn.type = "button";
+  connectBtn.id = "home-connect-btn";
+  connectBtn.addEventListener("click", () => toggleConnection());
+  const modeBar = children(element("section", undefined, "home-mode-bar"),
+    controlsWrap,
+    connectBtn);
+  queueMicrotask(updateHomeConnectButton);
 
   const issues = broken ? panel("Маршрутизация требует настройки",
     element("p", "Подключение приостановлено: часть правил нельзя применить.", "muted"),
