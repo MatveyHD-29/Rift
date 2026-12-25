@@ -338,11 +338,13 @@ internal fun RoutingScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Маршрут", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink.copy(alpha = 0.8f))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    policies.forEach { pol ->
-                        RpChip(p = p, text = pol, selected = gPolicy == pol) { gPolicy = pol }
-                    }
-                }
+                RiftDropdown(
+                    p = p,
+                    options = policies.map { it to it },
+                    selected = gPolicy,
+                    onSelect = { gPolicy = it },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Text("Иконка", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink.copy(alpha = 0.8f))
                 Box {
                     val currentIconLabel = GROUP_ICON_LIST.find { it.first == gIcon }?.second ?: "Общее"

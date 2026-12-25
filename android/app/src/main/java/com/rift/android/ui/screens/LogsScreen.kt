@@ -441,22 +441,29 @@ internal fun LogsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (existingGroups.isNotEmpty()) {
                     Text("Существующие группы", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink.copy(alpha = 0.8f))
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        existingGroups.forEach { g ->
-                            RpChip(p = p, text = g.name, selected = targetName.equals(g.name, true)) {
+                    RiftDropdown(
+                        p = p,
+                        options = existingGroups.map { it.name to it.name },
+                        selected = existingGroups.firstOrNull { it.name.equals(targetName, true) }?.name ?: existingGroups.first().name,
+                        onSelect = { name ->
+                            val g = existingGroups.firstOrNull { it.name == name }
+                            if (g != null) {
                                 targetName = g.name
                                 targetPolicy = g.policy
                             }
-                        }
-                    }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
                 OutlinedTextField(value = targetName, onValueChange = { targetName = it }, label = { Text("Название группы") }, singleLine = true, colors = rpFieldColors(p), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                 Text("Маршрут", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink.copy(alpha = 0.8f))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    policies.forEach { pol ->
-                        RpChip(p = p, text = pol, selected = targetPolicy == pol) { targetPolicy = pol }
-                    }
-                }
+                RiftDropdown(
+                    p = p,
+                    options = policies.map { it to it },
+                    selected = targetPolicy,
+                    onSelect = { targetPolicy = it },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }

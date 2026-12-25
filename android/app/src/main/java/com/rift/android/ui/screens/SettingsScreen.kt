@@ -285,25 +285,24 @@ internal fun SettingsScreen(
                     )
                 }
                 HorizontalDivider(color = p.lineSubtle)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Автообновление подписок", fontSize = 13.5.sp, color = p.ink)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0 to "Выкл", 1 to "1 ч", 3 to "3 ч", 6 to "6 ч", 12 to "12 ч", 24 to "24 ч").forEach { (h, label) ->
-                            val sel = state.subUpdateHours == h
-                            Surface(
-                                onClick = {
-                                    repository.update { it.copy(subUpdateHours = h) }
-                                    SubscriptionRefreshWorker.schedule(context, h)
-                                    onNotify(if (h == 0) "Автообновление выключено" else "Автообновление: каждые $h ч.")
-                                },
-                                shape = RoundedCornerShape(RiftRadius.Pill),
-                                color = if (sel) p.navActiveBg else p.panel,
-                                border = BorderStroke(1.dp, if (sel) p.navActiveBorder else p.line)
-                            ) {
-                                Text(label, fontSize = 12.sp, color = if (sel) p.navActiveInk else p.ink, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                            }
-                        }
-                    }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Автообновление подписок", fontSize = 13.5.sp, color = p.ink, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(12.dp))
+                    RiftDropdown(
+                        p = p,
+                        options = listOf(0 to "Выкл", 1 to "Каждые 1 ч", 3 to "Каждые 3 ч", 6 to "Каждые 6 ч", 12 to "Каждые 12 ч", 24 to "Каждые 24 ч"),
+                        selected = state.subUpdateHours,
+                        onSelect = { h ->
+                            repository.update { it.copy(subUpdateHours = h) }
+                            SubscriptionRefreshWorker.schedule(context, h)
+                            onNotify(if (h == 0) "Автообновление выключено" else "Автообновление: каждые $h ч.")
+                        },
+                        modifier = Modifier.width(152.dp)
+                    )
                 }
             }
         }
@@ -338,101 +337,70 @@ internal fun SettingsScreen(
                     title = "Запасной сервер",
                     info = "Если основной сервер перестанет отвечать, Rift автоматически переключит трафик на запасной сервер без обрыва работы."
                 )
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val candidates = listOf("" to "Выключен") + state.profiles
-                        .filter { it.id != state.activeProfileId }
-                        .map { it.id to it.name }
-                    candidates.forEach { (id, label) ->
-                        val sel = state.fallbackProfileId == id
-                        Surface(
-                            onClick = {
-                                repository.update { it.copy(fallbackProfileId = id) }
-                                onNotify(if (id.isEmpty()) "Запасной сервер отключён" else "Запасной сервер: $label")
-                            },
-                            shape = RoundedCornerShape(RiftRadius.Pill),
-                            color = if (sel) p.navActiveBg else p.panel,
-                            border = BorderStroke(1.dp, if (sel) p.navActiveBorder else p.line)
-                        ) {
-                            Text(
-                                label,
-                                fontSize = 12.sp,
-                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (sel) p.navActiveInk else p.ink,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
+                val fallbackCandidates = listOf("" to "Выключен") + state.profiles
+                    .filter { it.id != state.activeProfileId }
+                    .map { it.id to it.name }
+                RiftDropdown(
+                    p = p,
+                    options = fallbackCandidates,
+                    selected = if (fallbackCandidates.any { it.first == state.fallbackProfileId }) state.fallbackProfileId else "",
+                    onSelect = { id ->
+                        val label = fallbackCandidates.firstOrNull { it.first == id }?.second.orEmpty()
+                        repository.update { it.copy(fallbackProfileId = id) }
+                        onNotify(if (id.isEmpty()) "Запасной сервер отключён" else "Запасной сервер: $label")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 HorizontalDivider(color = p.lineSubtle)
                 SettingInfoHeader(
                     p = p,
                     title = "Защищённый DNS (DoH / DoT)",
                     info = "Шифрует DNS-запросы через HTTPS или TLS, чтобы провайдер не видел, какие сайты вы открываете, и не мог подменить ответы."
                 )
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        "auto" to "Авто (DoH)",
-                        "cloudflare-doh" to "Cloudflare DoH",
-                        "google-doh" to "Google DoH",
-                        "quad9-doh" to "Quad9 DoH",
-                        "adguard-doh" to "AdGuard DoH",
-                        "cloudflare-dot" to "Cloudflare DoT",
-                        "google-dot" to "Google DoT",
-                        "udp" to "UDP (8.8.8.8)"
-                    ).forEach { (key, label) ->
-                        val sel = state.secureDns == key
-                        Surface(
-                            onClick = {
-                                repository.update { it.copy(secureDns = key) }
-                                onNotify("DNS: $label (переподключите VPN)")
-                            },
-                            shape = RoundedCornerShape(RiftRadius.Pill),
-                            color = if (sel) p.navActiveBg else p.panel,
-                            border = BorderStroke(1.dp, if (sel) p.navActiveBorder else p.line)
-                        ) {
-                            Text(
-                                label,
-                                fontSize = 12.sp,
-                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (sel) p.navActiveInk else p.ink,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
+                val dnsOptions = listOf(
+                    "auto" to "Авто (DoH)",
+                    "cloudflare-doh" to "Cloudflare DoH",
+                    "google-doh" to "Google DoH",
+                    "quad9-doh" to "Quad9 DoH",
+                    "adguard-doh" to "AdGuard DoH",
+                    "cloudflare-dot" to "Cloudflare DoT",
+                    "google-dot" to "Google DoT",
+                    "udp" to "UDP (8.8.8.8)"
+                )
+                RiftDropdown(
+                    p = p,
+                    options = dnsOptions,
+                    selected = state.secureDns,
+                    onSelect = { key ->
+                        val label = dnsOptions.firstOrNull { it.first == key }?.second ?: key
+                        repository.update { it.copy(secureDns = key) }
+                        onNotify("DNS: $label (переподключите VPN)")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 HorizontalDivider(color = p.lineSubtle)
                 SettingInfoHeader(
                     p = p,
                     title = "TLS-отпечаток (uTLS)",
                     info = "Маскирует TLS-рукопожатие VPN под обычный браузер (Chrome, Firefox или Safari), снижая риск обнаружения системами DPI."
                 )
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        "chrome" to "Chrome",
-                        "firefox" to "Firefox",
-                        "safari" to "Safari",
-                        "off" to "Выкл"
-                    ).forEach { (fpKey, fpLabel) ->
-                        val sel = state.utlsFingerprint == fpKey
-                        Surface(
-                            onClick = {
-                                repository.update { it.copy(utlsFingerprint = fpKey) }
-                                onNotify("uTLS: $fpLabel (переподключите VPN)")
-                            },
-                            shape = RoundedCornerShape(RiftRadius.Pill),
-                            color = if (sel) p.navActiveBg else p.panel,
-                            border = BorderStroke(1.dp, if (sel) p.navActiveBorder else p.line)
-                        ) {
-                            Text(
-                                fpLabel,
-                                fontSize = 12.sp,
-                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (sel) p.navActiveInk else p.ink,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
+                val utlsOptions = listOf(
+                    "chrome" to "Chrome",
+                    "firefox" to "Firefox",
+                    "safari" to "Safari",
+                    "off" to "Выкл"
+                )
+                RiftDropdown(
+                    p = p,
+                    options = utlsOptions,
+                    selected = state.utlsFingerprint,
+                    onSelect = { fpKey ->
+                        val fpLabel = utlsOptions.firstOrNull { it.first == fpKey }?.second ?: fpKey
+                        repository.update { it.copy(utlsFingerprint = fpKey) }
+                        onNotify("uTLS: $fpLabel (переподключите VPN)")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Box(Modifier.weight(1f)) {
                         SettingInfoHeader(
