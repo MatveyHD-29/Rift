@@ -55,6 +55,45 @@ func setAutoStartCache(enabled bool) {
 	autoStartMu.Unlock()
 }
 
+func hasRunKey() bool {
+	key, err := openAutoStartKey(syscall.KEY_QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer syscall.RegCloseKey(key)
+	field, _ := syscall.UTF16PtrFromString(autoStartValueName)
+	var typ uint32
+	var size uint32
+	err = syscall.RegQueryValueEx(key, field, nil, &typ, nil, &size)
+	return err == nil && size > 2
+}
+
+func setRunKey(exePath string) error {
+	key, err := openAutoStartKey(syscall.KEY_SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer syscall.RegCloseKey(key)
+	field, _ := syscall.UTF16PtrFromString(autoStartValueName)
+	val := fmt.Sprintf(`"%s" -minimized`, exePath)
+	utf16Val, err := syscall.UTF16FromString(val)
+	if err != nil {
+		return err
+	}
+	r1, _, callErr := setProxyValue.Call(
+		uintptr(key),
+		uintptr(unsafe.Pointer(field)),
+		0,
+		syscall.REG_SZ,
+		uintptr(unsafe.Pointer(&utf16Val[0])),
+		uintptr(len(utf16Val)*2),
+	)
+	if r1 != 0 {
+		return callErr
+	}
+	return nil
+}
+
 func getAutoStart() bool {
 	autoStartMu.Lock()
 	if autoStartKnown {
@@ -63,7 +102,7 @@ func getAutoStart() bool {
 		return val
 	}
 	autoStartMu.Unlock()
-	val := hasScheduledTask()
+	val := hasScheduledTask() || hasRunKey()
 	setAutoStartCache(val)
 	return val
 }
@@ -85,12 +124,13 @@ func xmlEscapeText(s string) string {
 }
 
 func currentWindowsUserID() string {
+	// Prefer exact Windows SID (S-1-5-21-...) so Task Scheduler matches Microsoft Accounts and localized usernames reliably.
 	if u, err := user.Current(); err == nil {
+		if strings.HasPrefix(u.Uid, "S-1-") {
+			return u.Uid
+		}
 		if u.Username != "" {
 			return u.Username
-		}
-		if u.Uid != "" {
-			return u.Uid
 		}
 	}
 	domain := os.Getenv("USERDOMAIN")
@@ -110,7 +150,8 @@ func buildAutoStartTaskXML(exePath, workDir, userID string) []byte {
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <Triggers>
     <LogonTrigger>
-      <Enabled>true</Enabled>%s
+      <Enabled>true</Enabled>
+      <Delay>PT5S</Delay>%s
     </LogonTrigger>
   </Triggers>
   <Principals>
@@ -217,25 +258,30 @@ func setAutoStart(enabled bool) error {
 		createCmd := exec.Command("schtasks.exe", "/Create", "/F", "/TN", autoStartTaskName, "/XML", xmlPath)
 		prepareCore(createCmd)
 		if out, err := createCmd.CombinedOutput(); err != nil {
-			log.Printf("autostart: schtasks create failed: %v (%s)", err, strings.TrimSpace(string(out)))
-			return fmt.Errorf("не удалось создать задачу автозапуска в планировщике Windows: %w", err)
+			log.Printf("autostart: schtasks create failed: %v (%s); falling back to HKCU Run", err, strings.TrimSpace(string(out)))
+			if rkErr := setRunKey(exe); rkErr != nil {
+				return fmt.Errorf("не удалось включить автозапуск: %w", rkErr)
+			}
+			setAutoStartCache(true)
+			return nil
 		}
 	} else {
 		args := fmt.Sprintf(`/Create /F /TN "%s" /XML "%s"`, autoStartTaskName, xmlPath)
 		exitCode, err := runElevated("schtasks.exe", args, workDir, 0, true)
-		if err != nil {
-			log.Printf("autostart: elevated schtasks create rejected/failed: %v", err)
-			return fmt.Errorf("для включения автозапуска требуются права администратора (подтвердите запрос UAC)")
-		}
-		if exitCode != 0 {
-			log.Printf("autostart: elevated schtasks create exited with code %d", exitCode)
-			return fmt.Errorf("не удалось создать задачу автозапуска в планировщике Windows (код %d)", exitCode)
+		if err != nil || exitCode != 0 || !hasScheduledTaskByName(autoStartTaskName) {
+			log.Printf("autostart: elevated schtasks unavailable (err=%v code=%d); using HKCU Run fallback", err, exitCode)
+			if rkErr := setRunKey(exe); rkErr != nil {
+				return fmt.Errorf("не удалось включить автозапуск: %w", rkErr)
+			}
+			setAutoStartCache(true)
+			return nil
 		}
 	}
 
 	if !hasScheduledTaskByName(autoStartTaskName) {
-		log.Printf("autostart: task %s not found after creation", autoStartTaskName)
-		return fmt.Errorf("задача автозапуска не появилась в планировщике Windows")
+		if rkErr := setRunKey(exe); rkErr != nil {
+			return fmt.Errorf("задача автозапуска не появилась в планировщике Windows")
+		}
 	}
 	setAutoStartCache(true)
 	return nil
