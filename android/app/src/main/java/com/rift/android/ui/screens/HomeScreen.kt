@@ -269,43 +269,13 @@ internal fun HomeScreen(
                     }
                 }
 
-                // Bottom node bar: shows home country when disconnected -> glitches to VPN server when connected
-                val activeNodeCode = remember(runtime.connected, active, geo, homeGeo) {
-                    if (runtime.connected) {
-                        if (active == null) "" else resolveNodeCountryCode(active.name, geo?.countryCode)
-                    } else {
-                        homeGeo?.countryCode?.uppercase()?.takeIf { it.length == 2 }
-                            ?: if (active == null) "" else resolveNodeCountryCode(active.name, geo?.countryCode)
-                    }
+                // Bottom node bar: compact [ CC ] Selected Server >
+                val activeNodeCode = remember(active, geo) {
+                    if (active == null) "" else resolveNodeCountryCode(active.name, geo?.countryCode)
                 }
-                val activeDisplayTitle = remember(runtime.connected, active, homeGeo) {
-                    if (runtime.connected) {
-                        if (active == null) "Выберите сервер"
-                        else stripLeadingFlag(active.name).ifBlank { active.name }
-                    } else {
-                        val hc = shortCountryName(homeGeo?.country ?: "")
-                        if (hc.isNotBlank()) hc
-                        else if (active == null) "Без VPN"
-                        else stripLeadingFlag(active.name).ifBlank { active.name }
-                    }
-                }
-                val activeMetaText = remember(runtime.connected, active, geo, homeGeo) {
-                    if (runtime.connected) {
-                        if (active == null) ""
-                        else {
-                            val loc = buildList {
-                                if (!geo?.city.isNullOrBlank()) add(geo!!.city)
-                                val c = shortCountryName(geo?.country ?: "")
-                                if (c.isNotBlank() && c != geo?.city) add(c)
-                            }.joinToString(", ")
-                            if (loc.isNotBlank()) "$loc · ${active.shortProto}" else active.shortProto
-                        }
-                    } else {
-                        buildList {
-                            if (!homeGeo?.city.isNullOrBlank()) add(homeGeo!!.city)
-                            if (active != null) add("Выбран: ${stripLeadingFlag(active.name).ifBlank { active.name }}")
-                        }.joinToString(" · ")
-                    }
+                val activeDisplayTitle = remember(active) {
+                    if (active == null) "Выберите сервер"
+                    else stripLeadingFlag(active.name).ifBlank { active.name }
                 }
                 Surface(
                     onClick = onOpenServers,
@@ -347,22 +317,10 @@ internal fun HomeScreen(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = p.ink,
-                            durationMs = 200L,
-                            animateOnMount = false
+                            durationMs = 280L,
+                            animateOnMount = false,
+                            modifier = Modifier.weight(1f)
                         )
-                        if (activeMetaText.isNotBlank()) {
-                            Text(
-                                text = activeMetaText,
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = p.muted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                        } else {
-                            Spacer(Modifier.weight(1f))
-                        }
                         Icon(
                             Icons.Outlined.ChevronRight,
                             contentDescription = null,

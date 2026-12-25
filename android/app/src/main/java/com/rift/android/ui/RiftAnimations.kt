@@ -196,8 +196,8 @@ fun CipherRevealText(
         }
         lastKey = key
         val scale = RiftGlobeConfig.animatorDurationScale(context)
-        val jitter = ((Random.nextFloat() - 0.5f) * 18f).roundToInt()
-        val targetDur = (durationMs + jitter).coerceAtLeast(120L)
+        val jitter = ((Random.nextFloat() - 0.5f) * 20f).roundToInt()
+        val targetDur = (maxOf(durationMs, 260L) + jitter).coerceIn(240L, 480L)
         val dur = RiftGlobeConfig.scaledDuration(targetDur, scale)
         if (dur <= 0L) {
             displayed = text

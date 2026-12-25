@@ -327,16 +327,16 @@
     if (opts && typeof opts.duration === "number") return opts.duration;
     // Check accent elements FIRST (e.g. #power-text lives inside a <button>)
     if (parent.matches(ACCENT_SELECTOR) || parent.closest("#home-node-pill, .node-pill, .globe-badge")) {
-      const jitter = (Math.random() - 0.5) * 20;
-      return Math.min(460, Math.max(360, Math.round(368 + charCount * 4.4 + jitter)));
+      const jitter = (Math.random() - 0.5) * 24;
+      return Math.min(520, Math.max(400, Math.round(410 + charCount * 4.8 + jitter)));
     }
     if (parent.matches(FAST_SELECTOR) || parent.closest("button, .nav-item, .filter-tab, .server-item, .rg-rule-row, .rec-row, .sidebar-footer")) {
-      const jitter = (Math.random() - 0.5) * 14;
-      return Math.min(200, Math.max(150, Math.round(154 + charCount * 2.1 + jitter)));
+      const jitter = (Math.random() - 0.5) * 18;
+      return Math.min(340, Math.max(250, Math.round(255 + charCount * 3.0 + jitter)));
     }
     // Secondary headings/labels fall smoothly between fast and accent tiers
-    const jitter = (Math.random() - 0.5) * 16;
-    return Math.min(250, Math.max(185, Math.round(188 + charCount * 2.4 + jitter)));
+    const jitter = (Math.random() - 0.5) * 20;
+    return Math.min(390, Math.max(290, Math.round(295 + charCount * 3.2 + jitter)));
   }
 
   let lastWaveMode = -1;
@@ -1138,10 +1138,10 @@
     if (!chars.length || !HAS_ALNUM.test(rawText)) return;
 
     const thresholds = buildClusterThresholds(chars);
-    const duration = Math.min(280, Math.max(210, Math.round(195 + chars.length * 6)));
+    const duration = Math.min(360, Math.max(270, Math.round(255 + chars.length * 7)));
     const start = performance.now();
     let lastStepAt = start;
-    const stepMs = 28;
+    const stepMs = 30;
 
     const renderTipFrame = (progress) => {
       const frag = buildScrambleFragment("", chars, "", thresholds, progress);

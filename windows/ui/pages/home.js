@@ -110,29 +110,17 @@ function updateHomeGlobeHUD() {
     }
   }
   if (pillEl) {
-    if (running && active) {
-      const proto = active.outbound?.type === "socks" ? "SOCKS5" : (active.outbound?.type || "").toUpperCase();
-      const loc = geo ? [geo.city, geo.country].filter(Boolean).join(", ") : (active.outbound?.server || "");
-      const meta = [loc, proto].filter(Boolean).join(" · ");
+    if (active) {
+      const code = geo?.countryCode || (window.RouteGlobe ? window.RouteGlobe.coordsForName(active.name).code : "");
       pillEl.replaceChildren(
-        homeCodeBadge(geo?.countryCode),
+        homeCodeBadge(code),
         element("strong", active.name),
-        element("span", meta, "small node-pill-meta"),
-        homeChevronSvg()
-      );
-    } else if (userGeo && userGeo.country) {
-      const subParts = [userGeo.city, active ? `Выбран: ${active.name}` : "Без VPN"].filter(Boolean);
-      pillEl.replaceChildren(
-        homeCodeBadge(userGeo.countryCode),
-        element("strong", userGeo.country),
-        element("span", subParts.join(" · "), "small node-pill-meta"),
         homeChevronSvg()
       );
     } else {
       pillEl.replaceChildren(
         homeGlobeIconSvg(),
-        element("strong", "Без VPN"),
-        element("span", active ? `Выбран: ${active.name}` : "Добавить сервер", "small node-pill-meta"),
+        element("strong", "Выберите сервер"),
         homeChevronSvg()
       );
     }
@@ -242,23 +230,18 @@ function home() {
   coordsPill.id = "home-globe-coords";
   const hudTop = children(element("div", undefined, "globe-hud-top"), badge, coordsPill);
 
-  const nodePill = running && selected
+  const selectedCode = selected
+    ? (activeGeo?.countryCode || (window.RouteGlobe ? window.RouteGlobe.coordsForName(selected.name).code : ""))
+    : "";
+  const nodePill = selected
     ? children(element("div", undefined, "node-pill node-pill-btn"),
-        homeCodeBadge(activeGeo?.countryCode),
+        homeCodeBadge(selectedCode),
         element("strong", selected.name),
-        element("span", [locText, proto].filter(Boolean).join(" · "), "small node-pill-meta"),
         homeChevronSvg())
-    : (userGeo && userGeo.country
-      ? children(element("div", undefined, "node-pill node-pill-btn"),
-          homeCodeBadge(userGeo.countryCode),
-          element("strong", userGeo.country),
-          element("span", [userGeo.city, selected ? `Выбран: ${selected.name}` : "Без VPN"].filter(Boolean).join(" · "), "small node-pill-meta"),
-          homeChevronSvg())
-      : children(element("div", undefined, "node-pill node-pill-btn"),
-          homeGlobeIconSvg(),
-          element("strong", "Без VPN"),
-          element("span", selected ? `Выбран: ${selected.name}` : "Добавить сервер", "small node-pill-meta"),
-          homeChevronSvg()));
+    : children(element("div", undefined, "node-pill node-pill-btn"),
+        homeGlobeIconSvg(),
+        element("strong", "Выберите сервер"),
+        homeChevronSvg());
   nodePill.id = "home-node-pill";
   nodePill.setAttribute("role", "button");
   nodePill.setAttribute("tabindex", "0");

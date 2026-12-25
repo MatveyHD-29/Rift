@@ -509,15 +509,19 @@ private fun SettingInfoHeader(
                 shape = CircleShape,
                 color = if (expanded) p.elevated else Color.Transparent,
                 border = BorderStroke(1.dp, if (expanded) p.lineStrong else p.line),
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(18.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = "i",
                         fontSize = 11.sp,
+                        lineHeight = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (expanded) p.ink else p.muted
+                        color = if (expanded) p.ink else p.muted,
+                        style = androidx.compose.ui.text.TextStyle(
+                            platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                        )
                     )
                 }
             }

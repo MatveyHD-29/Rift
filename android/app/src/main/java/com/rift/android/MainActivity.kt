@@ -53,10 +53,12 @@ class MainActivity : ComponentActivity() {
                 onRequestConnect = { requestVpnStart() },
                 onRequestDisconnect = { RiftVpnService.stop(this) },
                 onSwitchLiveProxy = { nodeTag -> RiftVpnService.switchProxy(this, nodeTag) },
-                onChangeLauncherIcon = { key -> switchLauncherIcon(applicationContext, key) }
+                onChangeLauncherIcon = { key -> pendingLauncherIcon = key }
             )
         }
     }
+
+    private var pendingLauncherIcon: String? = null
 
     override fun onStart() {
         super.onStart()
@@ -65,6 +67,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         RiftVpnService.setUiVisible(false)
+        pendingLauncherIcon?.let { key ->
+            pendingLauncherIcon = null
+            switchLauncherIcon(applicationContext, key)
+        }
         super.onStop()
     }
 
