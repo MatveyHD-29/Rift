@@ -97,8 +97,8 @@ open class RiftWidgetProvider : AppWidgetProvider() {
             centerLon: Double,
             animFrame: Int = 0
         ): Bitmap {
-            val w = 380
-            val h = 360
+            val w = 360
+            val h = 280
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             val cx = w * 0.5f
@@ -256,35 +256,40 @@ open class RiftWidgetProvider : AppWidgetProvider() {
             val c = Canvas(bmp)
             val cx = size * 0.5f
             val cy = size * 0.5f
-            val r = size * 0.46f
+            val r = size * 0.45f
 
+            // Exact 1:1 match with the circular Graphite Power button inside Rift app
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
                 color = when {
-                    connected -> 0xFF86EFAC.toInt()
-                    connecting -> 0xFFFDE68A.toInt()
-                    else -> if (dark) 0xFF232325.toInt() else 0xFFF4F4F5.toInt()
+                    connected -> if (dark) 0xFF232325.toInt() else 0xFFF4F4F5.toInt()
+                    else -> if (dark) 0xFF19191B.toInt() else 0xFFFFFFFF.toInt()
                 }
             }
             c.drawCircle(cx, cy, r, bgPaint)
 
-            if (!connected && !connecting) {
-                val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE
-                    strokeWidth = 3.5f
-                    color = if (dark) 0x30EDEDED else 0x26171717
-                }
-                c.drawCircle(cx, cy, r - 2f, borderPaint)
+            val ringColor = when {
+                connecting -> if (dark) 0xFFE5A93C.toInt() else 0xFFD97706.toInt()
+                connected -> if (dark) 0xFF4CC38A.toInt() else 0xFF16A34A.toInt()
+                else -> if (dark) 0xFF343438.toInt() else 0xFFD4D4D8.toInt()
             }
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 5.0f
+                color = ringColor
+            }
+            c.drawCircle(cx, cy, r - 2.5f, borderPaint)
 
+            val iconColor = when {
+                connecting -> if (dark) 0xFFE5A93C.toInt() else 0xFFD97706.toInt()
+                connected -> if (dark) 0xFF4CC38A.toInt() else 0xFF16A34A.toInt()
+                else -> if (dark) 0xFFEDEDED.toInt() else 0xFF171717.toInt()
+            }
             val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 6.5f
+                strokeWidth = 6.2f
                 strokeCap = Paint.Cap.ROUND
-                color = when {
-                    connected || connecting -> 0xFF141415.toInt()
-                    else -> if (dark) 0xFFEDEDED.toInt() else 0xFF171717.toInt()
-                }
+                color = iconColor
             }
             val ir = r * 0.36f
             c.drawArc(RectF(cx - ir, cy - ir, cx + ir, cy + ir), -52f, 284f, false, iconPaint)
@@ -301,14 +306,18 @@ open class RiftWidgetProvider : AppWidgetProvider() {
             val connected = rt.connected
             val connecting = rt.connecting
 
-            val serverCode = if (active != null) resolveNodeCountryCode(active.name, null) else ""
+            // Resolve active server GeoIP (so names like "Rift-HY2" or "Rift-AnyTLS" get real country code "DE"!)
+            val serverGeo = if (active != null) repo.geo.value[active.server] else null
+            val serverCode = if (active != null) resolveNodeCountryCode(active.name, serverGeo?.countryCode) else ""
             val cleanName = if (active != null) stripLeadingFlag(active.name).ifBlank { active.name } else "Выберите сервер"
 
             // Highlight home country when disconnected -> switch to VPN server country when connected!
             val homeGeo = repo.geo.value["__home__"]
             val homeCode = homeGeo?.countryCode?.uppercase()?.takeIf { it.length == 2 } ?: "RU"
             val highlightCode = if (connected && serverCode.length == 2) serverCode else homeCode
-            val (centerLat, centerLon) = if (connected && serverCode.length == 2) {
+            val (centerLat, centerLon) = if (connected && serverGeo != null) {
+                serverGeo.lat to serverGeo.lon
+            } else if (connected && serverCode.length == 2) {
                 coordsForCode(serverCode)
             } else if (homeGeo != null) {
                 homeGeo.lat to homeGeo.lon
