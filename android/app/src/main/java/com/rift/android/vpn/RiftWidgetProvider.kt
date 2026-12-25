@@ -13,6 +13,8 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.widget.RemoteViews
 import com.rift.android.MainActivity
@@ -32,6 +34,7 @@ open class RiftWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val ACTION_TOGGLE = "com.rift.android.WIDGET_TOGGLE"
+        private val mainHandler = Handler(Looper.getMainLooper())
 
         fun toggleVpn(context: Context) {
             RiftVpnService.toggleOrRequestPermission(context) { open ->
@@ -69,6 +72,21 @@ open class RiftWidgetProvider : AppWidgetProvider() {
             }.getOrDefault(emptyList())
         }
 
+        private fun coordsForCode(code: String): Pair<Double, Double> = when (code.uppercase()) {
+            "DE" -> 51.16 to 10.45
+            "NL" -> 52.13 to 5.29
+            "US" -> 39.8 to -98.5
+            "GB" -> 55.3 to -3.4
+            "FI" -> 61.9 to 25.7
+            "SE" -> 60.1 to 18.6
+            "FR" -> 46.2 to 2.2
+            "SG" -> 1.35 to 103.8
+            "JP" -> 36.2 to 138.2
+            "TR" -> 38.9 to 35.2
+            "RU" -> 55.75 to 37.62
+            else -> 48.0 to 16.0
+        }
+
         private fun renderRealGlobeBitmap(
             context: Context,
             dark: Boolean,
@@ -76,28 +94,30 @@ open class RiftWidgetProvider : AppWidgetProvider() {
             connecting: Boolean,
             highlightCode: String,
             centerLat: Double,
-            centerLon: Double
+            centerLon: Double,
+            animFrame: Int = 0
         ): Bitmap {
-            val w = 340
-            val h = 260
+            val w = 380
+            val h = 360
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             val cx = w * 0.5f
             val cy = h * 0.5f
-            val r = minOf(w, h) * 0.45f
+            val zoom = if (connected) 1.12f else 1.0f
+            val r = minOf(w, h) * 0.43f * zoom
 
             // Rounded stage backdrop
             val stageRect = RectF(1f, 1f, w - 1f, h - 1f)
             val stageBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (dark) 0xFF141416.toInt() else 0xFFF4F4F5.toInt()
             }
-            c.drawRoundRect(stageRect, 28f, 28f, stageBg)
+            c.drawRoundRect(stageRect, 32f, 32f, stageBg)
             val stageBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 2f
                 color = if (dark) 0x1FEDEDED else 0x1A171717
             }
-            c.drawRoundRect(stageRect, 28f, 28f, stageBorder)
+            c.drawRoundRect(stageRect, 32f, 32f, stageBorder)
 
             // Ocean sphere
             val spherePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -111,13 +131,13 @@ open class RiftWidgetProvider : AppWidgetProvider() {
             }
             c.drawCircle(cx, cy, r, spherePaint)
 
-            // Clip to sphere for countries
+            // Clip to sphere for Natural Earth countries
             c.save()
             val clipPath = Path().apply { addCircle(cx, cy, r, Path.Direction.CW) }
             c.clipPath(clipPath)
 
             val rotLon = centerLon * DEG
-            val rotLat = centerLat * DEG
+            val rotLat = (if (connected) centerLat else (centerLat * 0.55).coerceIn(-18.0, 32.0)) * DEG
             val sinRLat = sin(rotLat)
             val cosRLat = cos(rotLat)
 
@@ -140,8 +160,12 @@ open class RiftWidgetProvider : AppWidgetProvider() {
             }
             val hlStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 2.0f
-                color = if (connected) 0xFF93C5FD.toInt() else if (dark) 0xFFCBD5E1.toInt() else 0xFF334155.toInt()
+                strokeWidth = 2.2f
+                color = when {
+                    connected -> 0xFF93C5FD.toInt()
+                    connecting -> 0xFFFDE68A.toInt()
+                    else -> if (dark) 0xFFE2E8F0.toInt() else 0xFF334155.toInt()
+                }
             }
 
             val countries = loadCountriesSync(context)
@@ -178,33 +202,50 @@ open class RiftWidgetProvider : AppWidgetProvider() {
                 c.drawPath(hlPath, hlFill)
                 c.drawPath(hlPath, hlStroke)
             }
+
+            // Subtle surgical glitch scanlines during connecting animation frames
+            if (connecting || animFrame > 0) {
+                val scanPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    color = if (animFrame % 2 == 0) 0x6638BDF8 else 0x55FFFFFF
+                }
+                val baseY = cy - r * 0.55f + (animFrame * 34f)
+                c.drawRect(cx - r, baseY, cx + r, baseY + 4f, scanPaint)
+                c.drawRect(cx - r * 0.8f, baseY + 62f, cx + r * 0.9f, baseY + 65f, scanPaint)
+                c.drawRect(cx - r * 0.9f, baseY + 128f, cx + r * 0.7f, baseY + 131f, scanPaint)
+            }
             c.restore()
 
             // Sphere rim
             val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 1.6f
-                color = if (dark) 0x24EDEDED else 0x22171717
+                strokeWidth = 1.8f
+                color = if (dark) 0x26EDEDED else 0x22171717
             }
             c.drawCircle(cx, cy, r, rimPaint)
 
-            // Beacon dot at active node
+            // Beacon dot projected at actual highlight lat/lon
+            val nodeLatRad = centerLat * DEG
+            val dLonNode = 0.0
+            val dotX = cx + (r * cos(nodeLatRad) * sin(dLonNode)).toFloat()
+            val dotY = cy - (r * (cosRLat * sin(nodeLatRad) - sinRLat * cos(nodeLatRad))).toFloat()
             val accent = when {
                 connected -> 0xFF4CC38A.toInt()
                 connecting -> 0xFFE5A93C.toInt()
-                else -> 0xFF3B82F6.toInt()
+                else -> 0xFFE2E8F0.toInt()
             }
+            val pulseRadius = 14f + (animFrame * 8f)
             val ringP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 3f
                 color = (accent and 0x00FFFFFF) or 0x77000000
             }
-            c.drawCircle(cx, cy, 13f, ringP)
+            c.drawCircle(dotX, dotY, pulseRadius, ringP)
             val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
                 color = accent
             }
-            c.drawCircle(cx, cy, 6.5f, dotP)
+            c.drawCircle(dotX, dotY, 7f, dotP)
 
             return bmp
         }
@@ -220,7 +261,7 @@ open class RiftWidgetProvider : AppWidgetProvider() {
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
                 color = when {
-                    connected -> 0xFF86EFAC.toInt() // crisp soft mint-green circle when ON
+                    connected -> 0xFF86EFAC.toInt()
                     connecting -> 0xFFFDE68A.toInt()
                     else -> if (dark) 0xFF232325.toInt() else 0xFFF4F4F5.toInt()
                 }
@@ -251,7 +292,7 @@ open class RiftWidgetProvider : AppWidgetProvider() {
             return bmp
         }
 
-        fun updateAll(context: Context) {
+        fun updateAll(context: Context, animFrame: Int = 0) {
             val mgr = AppWidgetManager.getInstance(context)
             val rt = RiftVpnService.runtime.value
             val repo = AppRepository.getInstance(context)
@@ -260,23 +301,19 @@ open class RiftWidgetProvider : AppWidgetProvider() {
             val connected = rt.connected
             val connecting = rt.connecting
 
-            val code = if (active != null) resolveNodeCountryCode(active.name, null) else ""
+            val serverCode = if (active != null) resolveNodeCountryCode(active.name, null) else ""
             val cleanName = if (active != null) stripLeadingFlag(active.name).ifBlank { active.name } else "Выберите сервер"
 
-            // Center globe on active server country if known, else Europe/Russia
-            val (centerLat, centerLon) = when (code) {
-                "DE" -> 51.16 to 10.45
-                "NL" -> 52.13 to 5.29
-                "US" -> 39.8 to -98.5
-                "GB" -> 55.3 to -3.4
-                "FI" -> 61.9 to 25.7
-                "SE" -> 60.1 to 18.6
-                "FR" -> 46.2 to 2.2
-                "SG" -> 1.35 to 103.8
-                "JP" -> 36.2 to 138.2
-                "TR" -> 38.9 to 35.2
-                "RU" -> 55.75 to 37.62
-                else -> 48.0 to 16.0
+            // Highlight home country when disconnected -> switch to VPN server country when connected!
+            val homeGeo = repo.geo.value["__home__"]
+            val homeCode = homeGeo?.countryCode?.uppercase()?.takeIf { it.length == 2 } ?: "RU"
+            val highlightCode = if (connected && serverCode.length == 2) serverCode else homeCode
+            val (centerLat, centerLon) = if (connected && serverCode.length == 2) {
+                coordsForCode(serverCode)
+            } else if (homeGeo != null) {
+                homeGeo.lat to homeGeo.lon
+            } else {
+                coordsForCode(homeCode)
             }
 
             val togglePi = PendingIntent.getBroadcast(
@@ -284,9 +321,11 @@ open class RiftWidgetProvider : AppWidgetProvider() {
                 Intent(context, RiftWidgetProvider::class.java).setAction(ACTION_TOGGLE),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val pickerPi = PendingIntent.getActivity(
+            val openServersPi = PendingIntent.getActivity(
                 context, 204,
-                Intent(context, WidgetServerPickerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                Intent(context, MainActivity::class.java)
+                    .putExtra("open_tab", 1)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val openPi = PendingIntent.getActivity(
@@ -297,17 +336,17 @@ open class RiftWidgetProvider : AppWidgetProvider() {
 
             val darkIds = mgr.getAppWidgetIds(ComponentName(context, RiftWidgetProvider::class.java))
             if (darkIds.isNotEmpty()) {
-                val darkGlobe = renderRealGlobeBitmap(context, true, connected, connecting, code, centerLat, centerLon)
+                val darkGlobe = renderRealGlobeBitmap(context, true, connected, connecting, highlightCode, centerLat, centerLon, animFrame)
                 val darkPower = renderPowerButtonBitmap(true, connected, connecting)
                 for (id in darkIds) {
                     val views = RemoteViews(context.packageName, R.layout.widget_rift)
                     views.setImageViewBitmap(R.id.widget_globe, darkGlobe)
                     views.setImageViewBitmap(R.id.widget_toggle, darkPower)
-                    views.setTextViewText(R.id.widget_code, code)
-                    views.setViewVisibility(R.id.widget_code, if (code.length == 2) View.VISIBLE else View.GONE)
+                    views.setTextViewText(R.id.widget_code, serverCode)
+                    views.setViewVisibility(R.id.widget_code, if (serverCode.length == 2) View.VISIBLE else View.GONE)
                     views.setTextViewText(R.id.widget_title, cleanName)
                     views.setOnClickPendingIntent(R.id.widget_toggle, togglePi)
-                    views.setOnClickPendingIntent(R.id.widget_server_btn, pickerPi)
+                    views.setOnClickPendingIntent(R.id.widget_server_btn, openServersPi)
                     views.setOnClickPendingIntent(R.id.widget_globe, openPi)
                     views.setOnClickPendingIntent(R.id.widget_root, openPi)
                     mgr.updateAppWidget(id, views)
@@ -316,17 +355,17 @@ open class RiftWidgetProvider : AppWidgetProvider() {
 
             val lightIds = mgr.getAppWidgetIds(ComponentName(context, RiftLightWidgetProvider::class.java))
             if (lightIds.isNotEmpty()) {
-                val lightGlobe = renderRealGlobeBitmap(context, false, connected, connecting, code, centerLat, centerLon)
+                val lightGlobe = renderRealGlobeBitmap(context, false, connected, connecting, highlightCode, centerLat, centerLon, animFrame)
                 val lightPower = renderPowerButtonBitmap(false, connected, connecting)
                 for (id in lightIds) {
                     val views = RemoteViews(context.packageName, R.layout.widget_rift_light)
                     views.setImageViewBitmap(R.id.widget_globe, lightGlobe)
                     views.setImageViewBitmap(R.id.widget_toggle, lightPower)
-                    views.setTextViewText(R.id.widget_code, code)
-                    views.setViewVisibility(R.id.widget_code, if (code.length == 2) View.VISIBLE else View.GONE)
+                    views.setTextViewText(R.id.widget_code, serverCode)
+                    views.setViewVisibility(R.id.widget_code, if (serverCode.length == 2) View.VISIBLE else View.GONE)
                     views.setTextViewText(R.id.widget_title, cleanName)
                     views.setOnClickPendingIntent(R.id.widget_toggle, togglePi)
-                    views.setOnClickPendingIntent(R.id.widget_server_btn, pickerPi)
+                    views.setOnClickPendingIntent(R.id.widget_server_btn, openServersPi)
                     views.setOnClickPendingIntent(R.id.widget_globe, openPi)
                     views.setOnClickPendingIntent(R.id.widget_root, openPi)
                     mgr.updateAppWidget(id, views)
@@ -339,7 +378,7 @@ open class RiftWidgetProvider : AppWidgetProvider() {
                 for (id in miniIds) {
                     val views = RemoteViews(context.packageName, R.layout.widget_rift_mini)
                     views.setImageViewBitmap(R.id.widget_mini_icon, miniPower)
-                    views.setTextViewText(R.id.widget_mini_label, if (connected) (if (code.length == 2) code else "ON") else "RIFT")
+                    views.setTextViewText(R.id.widget_mini_label, if (connected) (if (serverCode.length == 2) serverCode else "ON") else "RIFT")
                     views.setTextColor(R.id.widget_mini_label, if (connected) 0xFF86EFAC.toInt() else 0xFFA1A1A6.toInt())
                     views.setOnClickPendingIntent(R.id.widget_toggle, togglePi)
                     mgr.updateAppWidget(id, views)
@@ -355,8 +394,12 @@ open class RiftWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == ACTION_TOGGLE) {
-            toggleVpn(context)
-            updateAll(context)
+            val appCtx = context.applicationContext
+            toggleVpn(appCtx)
+            // Subtle 3-frame glitch/pulse animation while switching country on the widget globe
+            updateAll(appCtx, animFrame = 1)
+            mainHandler.postDelayed({ updateAll(appCtx, animFrame = 2) }, 160L)
+            mainHandler.postDelayed({ updateAll(appCtx, animFrame = 0) }, 340L)
         }
     }
 }

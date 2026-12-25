@@ -59,13 +59,6 @@
             </intent-filter>
         </activity-alias>
 
-        <activity
-            android:name=".vpn.WidgetServerPickerActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:launchMode="singleTop"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
         <service
             android:name=".vpn.RiftVpnService"
             android:exported="false"
