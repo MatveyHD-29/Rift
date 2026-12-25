@@ -237,12 +237,258 @@ fun RiftApp(
                 else -> "Настройки"
             }
             val logoStyle = if (p.isDark) "dark" else "light"
+            val canConnect = state.profiles.isNotEmpty() || runtime.connected
+            val toggleConnect = {
+                if (runtime.connected || runtime.connecting) {
+                    onRequestDisconnect()
+                } else if (state.profiles.isEmpty()) {
+                    scope.launch { snackbar.showSnackbar("Сначала добавьте сервер, подписку или сделайте «Импорт»") }
+                } else {
+                    onRequestConnect()
+                }
+            }
+            val pageContent: @Composable (Modifier) -> Unit = { mod ->
+                Box(mod, contentAlignment = Alignment.TopCenter) {
+                    val innerMod = if (isWide && tab != 0) Modifier.widthIn(max = 880.dp).fillMaxSize() else Modifier.fillMaxSize()
+                    Box(innerMod) {
+                        when (tab) {
+                            0 -> HomeScreen(
+                                p = p,
+                                state = state,
+                                runtime = runtime,
+                                geoMap = geoMap,
+                                pings = pings,
+                                isWide = isWide,
+                                repository = repository,
+                                onToggleConnect = { toggleConnect() },
+                                onSelectMode = { m ->
+                                    val changed = state.mode != m
+                                    repository.update { it.copy(mode = m) }
+                                    if (changed && runtime.connected) onRequestConnect()
+                                },
+                                onOpenServers = { tab = 1 }
+                            )
+                            1 -> ServersScreen(
+                                p = p,
+                                state = state,
+                                pings = pings,
+                                geoMap = geoMap,
+                                addTrigger = openAddServerTrigger,
+                                repository = repository,
+                                onSelectProfile = { prof ->
+                                    val prev = state.profiles.find { it.id == state.activeProfileId }
+                                    repository.update { it.copy(activeProfileId = prof.id) }
+                                    if (runtime.connected) {
+                                        if (prev?.type.equals("http", true) || prof.type.equals("http", true)) {
+                                            onRequestConnect()
+                                        } else {
+                                            onSwitchLiveProxy("node-${prof.id}")
+                                        }
+                                    }
+                                },
+                                onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                            )
+                            2 -> RoutingScreen(
+                                p = p,
+                                state = state,
+                                subTab = routingSubTab,
+                                onSubTabChange = { routingSubTab = it },
+                                addGroupTrigger = openAddRuleGroupTrigger,
+                                repository = repository,
+                                onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                            )
+                            3 -> LogsScreen(
+                                p = p,
+                                state = state,
+                                runtime = runtime,
+                                subTab = logsSubTab,
+                                onSubTabChange = { logsSubTab = it },
+                                repository = repository,
+                                onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                            )
+                            else -> SettingsScreen(
+                                p = p,
+                                state = state,
+                                availableUpdate = availableUpdate,
+                                onUpdateInfo = { availableUpdate = it },
+                                repository = repository,
+                                onImportFull = { importFileLauncher.launch(arrayOf("*/*")) },
+                                onExportFull = { exportFileLauncher.launch("rift-backup.json") },
+                                onChangeLauncherIcon = onChangeLauncherIcon,
+                                onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                            )
+                        }
+                    }
+                }
+            }
+
             CompositionLocalProvider(
                 LocalRiftRevealEpoch provides revealEpoch,
                 LocalRiftTextAnimEnabled provides state.textAnimation
             ) {
+            if (isWide) {
+                // Foldable / Tablet Desktop-like Shell (1:1 with Windows)
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(p.page)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .width(78.dp)
+                            .fillMaxHeight()
+                            .padding(start = 14.dp, top = 12.dp, bottom = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(Modifier.height(32.dp), contentAlignment = Alignment.Center) {
+                            RiftLogo(style = logoStyle, size = 30.dp)
+                        }
+
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(30.dp),
+                                color = p.card,
+                                border = BorderStroke(1.dp, p.lineStrong),
+                                shadowElevation = 8.dp
+                            ) {
+                                Column(
+                                    modifier = Modifier.width(58.dp).padding(vertical = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val powerRing = when {
+                                        runtime.connecting -> p.warn
+                                        runtime.connected -> p.ok
+                                        else -> p.lineStrong
+                                    }
+                                    val powerTint = when {
+                                        runtime.connecting -> p.warn
+                                        runtime.connected -> p.ok
+                                        else -> p.ink
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .graphicsLayer { alpha = if (canConnect) 1f else 0.40f }
+                                            .clip(CircleShape)
+                                            .background(if (runtime.connected) p.elevated else Color.Transparent)
+                                            .border(1.8.dp, powerRing, CircleShape)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = {
+                                                    dockHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    if (canConnect) toggleConnect() else tab = 1
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        RiftPowerIcon(tint = powerTint, size = 18.dp)
+                                    }
+
+                                    Box(
+                                        Modifier
+                                            .width(24.dp)
+                                            .height(1.dp)
+                                            .background(p.lineStrong)
+                                    )
+
+                                    wideNavItems.forEach { (_, _, idx) ->
+                                        val active = tab == idx
+                                        val tint by animateColorAsState(if (active) p.navActiveInk else p.secondary, tween(if (reducedRoot) 0 else 150), label = "wide_tint_$idx")
+                                        val bg by animateColorAsState(if (active) p.navActiveBg else Color.Transparent, tween(if (reducedRoot) 0 else 150), label = "wide_bg_$idx")
+                                        val borderC by animateColorAsState(if (active) p.navActiveBorder else Color.Transparent, tween(if (reducedRoot) 0 else 150), label = "wide_bdr_$idx")
+                                        Box(
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .clip(CircleShape)
+                                                .background(bg)
+                                                .border(1.dp, borderC, CircleShape)
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                    onClick = {
+                                                        if (tab != idx) {
+                                                            dockHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            tab = idx
+                                                        }
+                                                    }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            RiftNavIcon(idx = idx, tint = tint, size = 20.dp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                val nextDark = !p.isDark
+                                val nextIcon = if (nextDark) "dark" else "light"
+                                repository.update { it.copy(theme = nextIcon, appIcon = nextIcon) }
+                                onChangeLauncherIcon(nextIcon)
+                            },
+                            shape = CircleShape,
+                            color = p.card,
+                            border = BorderStroke(1.dp, p.lineStrong),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                RiftSunIcon(tint = p.secondary, size = 19.dp)
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(top = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            CipherRevealText(
+                                text = activeTitle,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 22.sp,
+                                color = p.ink,
+                                durationMs = 260L,
+                                animateOnMount = true
+                            )
+                            if (availableUpdate?.available == true) {
+                                Surface(
+                                    onClick = { tab = 4 },
+                                    shape = RoundedCornerShape(RiftRadius.Pill),
+                                    color = p.controlBg
+                                ) {
+                                    Text(
+                                        text = "Доступна v${availableUpdate!!.latestVersion}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = p.controlFg,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                        pageContent(Modifier.weight(1f).fillMaxWidth())
+                    }
+                }
+            } else {
             Column(Modifier.fillMaxSize()) {
-                // Compact mobile Rift header (1:1 with mockup: R mark + CipherRevealText title + contextual ⚡ / +)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -262,225 +508,95 @@ fun RiftApp(
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
                             color = p.ink,
-                            durationMs = 240L,
+                            durationMs = 260L,
                             animateOnMount = true
                         )
                     }
-                    if (isWide) {
+                    if (availableUpdate?.available == true) {
                         Surface(
-                            onClick = {
-                                val nextDark = !p.isDark
-                                val nextIcon = if (nextDark) "dark" else "light"
-                                repository.update { it.copy(theme = nextIcon, appIcon = nextIcon) }
-                                onChangeLauncherIcon(nextIcon)
-                            },
-                            shape = RoundedCornerShape(RiftRadius.Control),
-                            color = p.card,
-                            border = BorderStroke(1.dp, p.line)
+                            onClick = { tab = 4 },
+                            shape = RoundedCornerShape(RiftRadius.Pill),
+                            color = p.controlBg
                         ) {
-                            Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                                RiftSunIcon(tint = p.secondary, size = 18.dp)
-                            }
+                            Text(
+                                text = "v${availableUpdate!!.latestVersion}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.controlFg,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
                         }
                     }
                 }
 
-                // Main content + optional left vertical rail on wide screens
-                Row(Modifier.weight(1f).fillMaxWidth()) {
-                    if (isWide) {
-                        Column(
+                pageContent(Modifier.weight(1f).fillMaxWidth())
+
+                // Floating Capsule Bottom Navigation Bar (icon-only, matching Windows)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(p.page)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(RiftRadius.Pill),
+                        color = p.card,
+                        border = BorderStroke(1.dp, p.lineStrong),
+                        shadowElevation = 10.dp
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .width(72.dp)
-                                .fillMaxHeight()
-                                .background(p.page)
-                                .navigationBarsPadding()
-                                .padding(vertical = 12.dp, horizontal = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            wideNavItems.forEach { (shortLabel, _, idx) ->
-                                val active = tab == idx
-                                val tint by animateColorAsState(if (active) p.navActiveInk else p.muted, tween(if (reducedRoot) 0 else 140), label = "rail_tint")
-                                Column(
+                            phoneNavItems.forEach { (_, _, idx) ->
+                                val active = tab == idx || (idx == 2 && tab == 5)
+                                val tint by animateColorAsState(
+                                    targetValue = if (active) p.navActiveInk else p.muted,
+                                    animationSpec = tween(if (reducedRoot) 0 else 150),
+                                    label = "nav_tint_$idx"
+                                )
+                                val bg by animateColorAsState(
+                                    targetValue = if (active) p.navActiveBg else Color.Transparent,
+                                    animationSpec = tween(if (reducedRoot) 0 else 150),
+                                    label = "nav_bg_$idx"
+                                )
+                                val borderColor by animateColorAsState(
+                                    targetValue = if (active) p.navActiveBorder else Color.Transparent,
+                                    animationSpec = tween(if (reducedRoot) 0 else 150),
+                                    label = "nav_border_$idx"
+                                )
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(RiftRadius.Control))
-                                        .background(if (active) p.navActiveBg else Color.Transparent)
+                                        .weight(1f)
+                                        .height(46.dp)
+                                        .clip(RoundedCornerShape(RiftRadius.Pill))
+                                        .background(bg)
+                                        .border(1.dp, borderColor, RoundedCornerShape(RiftRadius.Pill))
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
-                                            onClick = { tab = idx }
-                                        )
-                                        .padding(vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    RiftNavIcon(idx = idx, tint = tint, size = 20.dp)
-                                    Text(
-                                        shortLabel,
-                                        fontSize = 9.5.sp,
-                                        maxLines = 1,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = tint
-                                    )
-                                }
-                            }
-                        }
-                        VerticalDivider(color = p.lineSubtle, thickness = 1.dp)
-                    }
-
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
-                        val pageMod = if (isWide && tab != 0) Modifier.widthIn(max = 820.dp).fillMaxSize() else Modifier.fillMaxSize()
-                        Box(pageMod) {
-                            when (tab) {
-                                0 -> HomeScreen(
-                                    p = p,
-                                    state = state,
-                                    runtime = runtime,
-                                    geoMap = geoMap,
-                                    pings = pings,
-                                    isWide = isWide,
-                                    repository = repository,
-                                    onToggleConnect = {
-                                        if (runtime.connected || runtime.connecting) {
-                                            onRequestDisconnect()
-                                        } else if (state.profiles.isEmpty()) {
-                                            scope.launch { snackbar.showSnackbar("Сначала добавьте сервер, подписку или сделайте «Импорт»") }
-                                        } else {
-                                            onRequestConnect()
-                                        }
-                                    },
-                                    onSelectMode = { m ->
-                                        val changed = state.mode != m
-                                        repository.update { it.copy(mode = m) }
-                                        if (changed && runtime.connected) onRequestConnect()
-                                    },
-                                    onOpenServers = { tab = 1 }
-                                )
-                                1 -> ServersScreen(
-                                    p = p,
-                                    state = state,
-                                    pings = pings,
-                                    geoMap = geoMap,
-                                    addTrigger = openAddServerTrigger,
-                                    repository = repository,
-                                    onSelectProfile = { prof ->
-                                        val prev = state.profiles.find { it.id == state.activeProfileId }
-                                        repository.update { it.copy(activeProfileId = prof.id) }
-                                        if (runtime.connected) {
-                                            if (prev?.type.equals("http", true) || prof.type.equals("http", true)) {
-                                                onRequestConnect()
-                                            } else {
-                                                onSwitchLiveProxy("node-${prof.id}")
-                                            }
-                                        }
-                                    },
-                                    onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
-                                )
-                                2 -> RoutingScreen(
-                                    p = p,
-                                    state = state,
-                                    subTab = routingSubTab,
-                                    onSubTabChange = { routingSubTab = it },
-                                    addGroupTrigger = openAddRuleGroupTrigger,
-                                    repository = repository,
-                                    onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
-                                )
-                                3 -> LogsScreen(
-                                    p = p,
-                                    state = state,
-                                    runtime = runtime,
-                                    subTab = logsSubTab,
-                                    onSubTabChange = { logsSubTab = it },
-                                    repository = repository,
-                                    onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
-                                )
-                                else -> SettingsScreen(
-                                    p = p,
-                                    state = state,
-                                    availableUpdate = availableUpdate,
-                                    onUpdateInfo = { availableUpdate = it },
-                                    repository = repository,
-                                    onImportFull = { importFileLauncher.launch(arrayOf("*/*")) },
-                                    onExportFull = { exportFileLauncher.launch("rift-backup.json") },
-                                    onChangeLauncherIcon = onChangeLauncherIcon,
-                                    onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Floating Capsule Bottom Navigation Bar (icon-only, matching Windows)
-                if (!isWide) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(p.page)
-                            .navigationBarsPadding()
-                            .padding(horizontal = 24.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(RiftRadius.Pill),
-                            color = p.card,
-                            border = BorderStroke(1.dp, p.lineStrong),
-                            shadowElevation = 10.dp
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                phoneNavItems.forEach { (_, _, idx) ->
-                                    val active = tab == idx || (idx == 2 && tab == 5)
-                                    val tint by animateColorAsState(
-                                        targetValue = if (active) p.navActiveInk else p.muted,
-                                        animationSpec = tween(if (reducedRoot) 0 else 150),
-                                        label = "nav_tint_$idx"
-                                    )
-                                    val bg by animateColorAsState(
-                                        targetValue = if (active) p.navActiveBg else Color.Transparent,
-                                        animationSpec = tween(if (reducedRoot) 0 else 150),
-                                        label = "nav_bg_$idx"
-                                    )
-                                    val borderColor by animateColorAsState(
-                                        targetValue = if (active) p.navActiveBorder else Color.Transparent,
-                                        animationSpec = tween(if (reducedRoot) 0 else 150),
-                                        label = "nav_border_$idx"
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(46.dp)
-                                            .clip(RoundedCornerShape(RiftRadius.Pill))
-                                            .background(bg)
-                                            .border(1.dp, borderColor, RoundedCornerShape(RiftRadius.Pill))
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                                onClick = {
-                                                    if (tab != idx) {
-                                                        dockHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        tab = idx
-                                                    }
+                                            onClick = {
+                                                if (tab != idx) {
+                                                    dockHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    tab = idx
                                                 }
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        RiftNavIcon(idx = idx, tint = tint, size = 21.dp)
-                                    }
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    RiftNavIcon(idx = idx, tint = tint, size = 21.dp)
                                 }
                             }
                         }
                     }
                 }
+            }
             }
             }
 

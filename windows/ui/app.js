@@ -552,6 +552,14 @@ async function checkUpdatesSilent() {
     if (info?.available) {
       availableUpdate = info;
       notify(`Доступно обновление Rift v${info.latestVersion} (откройте Настройки → Обновить)`, false, true);
+      const header = document.querySelector(".page-header");
+      if (header && !$("header-update-pill")) {
+        const pill = button(`Доступна v${info.latestVersion}`, () => goTo("settings"), "primary");
+        pill.id = "header-update-pill";
+        pill.style.height = "30px";
+        pill.style.fontSize = "12px";
+        header.append(pill);
+      }
       if (page === "settings") render();
     }
   } catch {}

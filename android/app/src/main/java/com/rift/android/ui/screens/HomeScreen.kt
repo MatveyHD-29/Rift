@@ -510,13 +510,13 @@ internal fun HomeScreen(
     }
 
     if (isWide) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Foldable / Tablet desktop-style stacked layout (1:1 with Windows)
+        Column(
+            modifier = Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            stageCard(Modifier.weight(1f).fillMaxHeight())
-            controlsPanel(Modifier.width(340.dp))
+            stageCard(Modifier.weight(1f).fillMaxWidth().heightIn(min = 280.dp))
+            controlsPanel(Modifier.fillMaxWidth())
         }
     } else {
         Column(
