@@ -52,6 +52,40 @@ object SingBoxCompiler {
         )
     )
 
+    fun presetGroup(preset: String): RuleGroup? = when (preset.trim().lowercase()) {
+        "ru" -> defaultGroups().first()
+        "ai" -> RuleGroup(
+            id = "ai-proxy",
+            name = "AI",
+            policy = "PROXY",
+            enabled = true,
+            icon = "gemini",
+            rules = listOf(
+                RuleEntry("DOMAIN-SUFFIX", "gemini.google.com", "PROXY"),
+                RuleEntry("DOMAIN-SUFFIX", "aistudio.google.com", "PROXY"),
+                RuleEntry("DOMAIN-SUFFIX", "openai.com", "PROXY"),
+                RuleEntry("DOMAIN-SUFFIX", "chatgpt.com", "PROXY"),
+                RuleEntry("DOMAIN-SUFFIX", "claude.ai", "PROXY"),
+                RuleEntry("DOMAIN-SUFFIX", "anthropic.com", "PROXY"),
+                RuleEntry("DOMAIN-SUFFIX", "perplexity.ai", "PROXY")
+            )
+        )
+        "ads" -> RuleGroup(
+            id = "ads-reject",
+            name = "Реклама",
+            policy = "REJECT",
+            enabled = true,
+            icon = "shield",
+            rules = listOf(RuleEntry("GEOSITE", "category-ads-all", "REJECT"))
+        )
+        else -> null
+    }
+
+    fun applyPreset(routing: RoutingState, preset: String): RoutingState {
+        val g = presetGroup(preset) ?: return routing
+        return saveGroup(routing, g.name, g)
+    }
+
     fun autoIconForName(name: String): String {
         val low = name.lowercase()
         return when {

@@ -141,6 +141,28 @@ internal fun RoutingScreen(
                             }
                         }
                     }
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Пресеты:", fontSize = 12.sp, color = p.muted)
+                            listOf("ru" to "+ RU", "ai" to "+ AI", "ads" to "+ Реклама").forEach { (key, label) ->
+                                Surface(
+                                    onClick = {
+                                        repository.update { it.copy(routing = SingBoxCompiler.applyPreset(it.routing, key)) }
+                                        onNotify("Пресет «${label.removePrefix("+ ")}» добавлен")
+                                    },
+                                    shape = RoundedCornerShape(RiftRadius.Pill),
+                                    color = p.panel,
+                                    border = BorderStroke(1.dp, p.line)
+                                ) {
+                                    Text(label, fontSize = 12.sp, color = p.ink, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                                }
+                            }
+                        }
+                    }
                     if (groups.isEmpty()) {
                         item {
                             Text(

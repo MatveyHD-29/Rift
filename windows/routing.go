@@ -82,6 +82,54 @@ func ensureRouting(r *routingState) {
 	}
 }
 
+func rulePresetGroup(preset string) (ruleGroup, error) {
+	switch strings.ToLower(strings.TrimSpace(preset)) {
+	case "ru":
+		return defaultRoutingState().Groups[0], nil
+	case "ai":
+		return ruleGroup{
+			ID:      "ai-proxy",
+			Name:    "AI",
+			Icon:    "gemini",
+			Policy:  "PROXY",
+			Enabled: true,
+			Rules: []ruleEntry{
+				{Kind: "DOMAIN-SUFFIX", Value: "gemini.google.com"},
+				{Kind: "DOMAIN-SUFFIX", Value: "aistudio.google.com"},
+				{Kind: "DOMAIN-SUFFIX", Value: "openai.com"},
+				{Kind: "DOMAIN-SUFFIX", Value: "chatgpt.com"},
+				{Kind: "DOMAIN-SUFFIX", Value: "claude.ai"},
+				{Kind: "DOMAIN-SUFFIX", Value: "anthropic.com"},
+				{Kind: "DOMAIN-SUFFIX", Value: "perplexity.ai"},
+			},
+		}, nil
+	case "ads":
+		return ruleGroup{
+			ID:      "ads-reject",
+			Name:    "Реклама",
+			Icon:    "shield",
+			Policy:  "REJECT",
+			Enabled: true,
+			Rules: []ruleEntry{
+				{Kind: "GEOSITE", Value: "category-ads-all"},
+			},
+		}, nil
+	default:
+		return ruleGroup{}, fmt.Errorf("неизвестный пресет правил: %s", preset)
+	}
+}
+
+func applyRulePreset(r *routingState, preset string) (ruleGroup, error) {
+	g, err := rulePresetGroup(preset)
+	if err != nil {
+		return ruleGroup{}, err
+	}
+	if err := upsertRuleGroup(r, g.Name, g); err != nil {
+		return ruleGroup{}, err
+	}
+	return g, nil
+}
+
 func sanitizeGroupIcon(name, icon string) string {
 	icon = strings.TrimSpace(strings.ToLower(icon))
 	if icon != "" {

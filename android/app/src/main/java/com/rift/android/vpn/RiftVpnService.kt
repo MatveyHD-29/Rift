@@ -153,6 +153,7 @@ class RiftVpnService : VpnService() {
     @Volatile private var networkWatcherRegisteredAtMs = 0L
     @Volatile private var liveDownMbps = 0.0
     @Volatile private var liveUpMbps = 0.0
+    @Volatile private var activeFallbackId: String = ""
     @Volatile private var totalDownBytes = 0L
     @Volatile private var totalUpBytes = 0L
     @Volatile private var tproxyStarted = false
@@ -265,6 +266,7 @@ class RiftVpnService : VpnService() {
             withTimeout(20_000L) {
                 val repo = AppRepository.getInstance(applicationContext)
                 val state = repo.state.value
+                activeFallbackId = state.fallbackProfileId
                 routeLabels = buildMap {
                     put("direct", "DIRECT")
                     put("proxy", "PROXY")
@@ -619,6 +621,10 @@ class RiftVpnService : VpnService() {
     private fun startTelemetryPoll(startedAtMs: Long) {
         pollJob?.cancel()
         pollJob = scope.launch {
+            var tick = 0
+            var cachedActiveTag = ""
+            var cachedActiveName = ""
+            var cachedFallbackActive = false
             while (isActive) {
                 val visible = uiVisible.get()
                 delay(if (visible) 2500L else 20_000L)
@@ -629,6 +635,20 @@ class RiftVpnService : VpnService() {
                 if (!visible) {
                     // Do not run HTTP healthchecks while screen is off / Doze to avoid false disconnects.
                     continue
+                }
+                tick++
+                if (activeFallbackId.isNotEmpty() && (tick == 1 || tick % 2 == 0)) {
+                    callClashGet("/proxies")?.let { pRaw ->
+                        runCatching {
+                            val proxies = JSONObject(pRaw).optJSONObject("proxies")
+                            val proxyNow = proxies?.optJSONObject("proxy")?.optString("now").orEmpty()
+                            val autoNow = proxies?.optJSONObject("proxy-auto")?.optString("now").orEmpty()
+                            val resolved = if (proxyNow == "proxy-auto" && autoNow.isNotEmpty()) autoNow else proxyNow
+                            cachedActiveTag = resolved
+                            cachedActiveName = routeLabels[resolved] ?: ""
+                            cachedFallbackActive = proxyNow == "proxy-auto" && autoNow == "node-$activeFallbackId"
+                        }
+                    }
                 }
                 val raw = callClashGet("/connections")
                 var down = totalDownBytes
@@ -651,6 +671,9 @@ class RiftVpnService : VpnService() {
                         upBytes = maxOf(cur.upBytes, up),
                         downMbps = liveDownMbps,
                         upMbps = liveUpMbps,
+                        activeNodeTag = cachedActiveTag,
+                        activeNodeName = cachedActiveName,
+                        fallbackActive = cachedFallbackActive,
                         logs = logsCopy,
                         recordedDomains = grouped,
                         recordingDomains = recordingDomains

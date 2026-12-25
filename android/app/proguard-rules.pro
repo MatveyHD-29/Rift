@@ -6,3 +6,4 @@
 -keep class com.rift.android.vpn.RiftVpnService { *; }
 -keep class com.rift.android.vpn.RiftWidgetProvider { *; }
 -keep class com.rift.android.vpn.RiftTileService { *; }
+-keep class com.rift.android.data.SubscriptionRefreshWorker { *; }

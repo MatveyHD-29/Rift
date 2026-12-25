@@ -155,22 +155,10 @@ fun RiftApp(
     }
 
     LaunchedEffect(state.subUpdateHours, state.subscriptions.size) {
-        if (state.subUpdateHours <= 0 || state.subscriptions.isEmpty()) return@LaunchedEffect
-        while (true) {
-            delay(10 * 60 * 1000L)
-            val intervalMs = state.subUpdateHours * 3600_000L
-            for (sub in repository.state.value.subscriptions) {
-                val last = runCatching { java.time.Instant.parse(sub.updated).toEpochMilli() }.getOrDefault(0L)
-                if (System.currentTimeMillis() - last >= intervalMs) {
-                    try {
-                        repository.refreshSubscription(sub.id)
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (_: Throwable) {
-                    }
-                }
-            }
-        }
+        SubscriptionRefreshWorker.schedule(
+            context,
+            if (state.subscriptions.isEmpty()) 0 else state.subUpdateHours
+        )
     }
 
     LaunchedEffect(runtime.connected) {

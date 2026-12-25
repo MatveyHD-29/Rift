@@ -261,7 +261,7 @@ object ProfileParser {
         require(isValidHost(host)) { "Некорректный адрес сервера" }
         val defaultPort = when (scheme) {
             "http" -> 80
-            "https", "vless", "trojan", "hysteria2", "hy2", "naive", "naive+https", "naive+quic" -> 443
+            "https", "vless", "trojan", "hysteria2", "hy2", "tuic", "anytls", "naive", "naive+https", "naive+quic" -> 443
             "socks", "socks5" -> 1080
             "wg", "wireguard" -> 51820
             else -> 443
@@ -347,6 +347,27 @@ object ProfileParser {
                 if (obfs == "salamander") {
                     out.put("obfs", JSONObject().put("type", "salamander").put("password", uri.getQueryParameter("obfs-password") ?: ""))
                 }
+            }
+            "tuic" -> {
+                require(user.isNotBlank()) { "В ссылке TUIC отсутствует UUID" }
+                type = "tuic"
+                out.put("type", "tuic")
+                out.put("uuid", user)
+                if (pass.isNotEmpty()) out.put("password", pass)
+                out.put("tls", buildTls(uri, host, true))
+                uri.getQueryParameter("congestion_control")?.takeIf { it.isNotBlank() }?.let {
+                    out.put("congestion_control", it)
+                }
+                uri.getQueryParameter("udp_relay_mode")?.takeIf { it.isNotBlank() }?.let {
+                    out.put("udp_relay_mode", it)
+                }
+            }
+            "anytls" -> {
+                require(user.isNotEmpty()) { "В ссылке AnyTLS отсутствует пароль" }
+                type = "anytls"
+                out.put("type", "anytls")
+                out.put("password", user)
+                out.put("tls", buildTls(uri, host, true))
             }
             else -> error("Протокол $scheme не поддерживается")
         }

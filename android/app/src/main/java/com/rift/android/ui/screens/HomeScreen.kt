@@ -181,6 +181,9 @@ internal fun HomeScreen(
     }
     val statusBadgeText = when {
         isTransitioning -> if (runtime.connected) "Отключение…" else "Подключение…"
+        runtime.connected && runtime.fallbackActive -> {
+            if (runtime.activeNodeName.isNotBlank()) "Запасной · ${runtime.activeNodeName}" else "Туннель активен · Запасной"
+        }
         runtime.connected -> "Туннель активен"
         else -> {
             val hc = shortCountryName(homeGeo?.country ?: "")

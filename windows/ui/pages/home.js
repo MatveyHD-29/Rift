@@ -1,16 +1,22 @@
 "use strict";
 
 function updateHomeGlobeHUD() {
-  const active = activeProfileObj();
-  const geo = geoForProfile(active);
   const running = Boolean(current.running);
+  const fallbackActive = running && Boolean(current.fallbackActive);
+  let active = activeProfileObj();
+  if (fallbackActive && current.activeNodeTag && current.activeNodeTag.startsWith("node-")) {
+    const fbId = current.activeNodeTag.slice(5);
+    const fbProf = (model.settings?.profiles || []).find(p => p.id === fbId);
+    if (fbProf) active = fbProf;
+  }
+  const geo = geoForProfile(active);
   if (!running) ensureUserGeo();
   const coordsEl = $("home-globe-coords");
   const pillEl = $("home-node-pill");
   const badgeTextEl = document.querySelector(".globe-badge span:last-child");
   if (badgeTextEl) {
     badgeTextEl.textContent = running
-      ? "Туннель активен"
+      ? (fallbackActive ? "Туннель активен · Запасной" : "Туннель активен")
       : (userGeo?.country ? `Отключено · ${userGeo.country}` : "Отключено");
   }
   if (coordsEl) {

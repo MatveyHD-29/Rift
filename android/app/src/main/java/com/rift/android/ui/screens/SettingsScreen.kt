@@ -295,6 +295,7 @@ internal fun SettingsScreen(
                             Surface(
                                 onClick = {
                                     repository.update { it.copy(subUpdateHours = h) }
+                                    SubscriptionRefreshWorker.schedule(context, h)
                                     onNotify(if (h == 0) "Автообновление выключено" else "Автообновление: каждые $h ч.")
                                 },
                                 shape = RoundedCornerShape(RiftRadius.Pill),

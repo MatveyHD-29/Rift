@@ -22,8 +22,8 @@
 | **HTTP / HTTPS** | ✅ | ✅ | Базовая авторизация, TLS |
 | **SOCKS5** | ✅ | ✅ | Логин/пароль, UDP over TCP |
 | **NaiveProxy** | ✅ | ✅ | HTTPS / QUIC (`naive://`, `naive+https://`, `naive+quic://`) |
-| **TUIC** | ✅ | — | v5, congestion control, UDP relay mode |
-| **AnyTLS** | ✅ | — | TLS, SNI, ALPN, padding |
+| **TUIC** | ✅ | ✅ | v5, congestion control, UDP relay mode |
+| **AnyTLS** | ✅ | ✅ | TLS, SNI, ALPN, uTLS, TLS Fragment |
 | **Xray JSON** | ✅ | ✅ | Автоконвертация массивов outbound-конфигов Xray в `sing-box` |
 
 ---

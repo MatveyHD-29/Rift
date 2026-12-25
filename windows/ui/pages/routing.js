@@ -362,8 +362,15 @@ function routing() {
   const groupsScroll = children(element("div", undefined, "rg-groups-scroll"),
     ...(groupNodes.length ? groupNodes : [element("p", "Групп пока нет. Нажмите «+», чтобы настроить исключения.", "muted")]),
     defaultCard);
+  const presetBar = children(element("div", undefined, "actions"),
+    button("+ RU", () => run({action: "apply-rule-preset", value: "ru"}, res => res.reloaded ? "Пресет RU применён" : "Пресет RU добавлен")),
+    button("+ AI", () => run({action: "apply-rule-preset", value: "ai"}, res => res.reloaded ? "Пресет AI применён" : "Пресет AI добавлен")),
+    button("+ Реклама", () => run({action: "apply-rule-preset", value: "ads"}, res => res.reloaded ? "Пресет «Реклама» применён" : "Пресет «Реклама» добавлен"))
+  );
   const groupsPanel = children(element("section", undefined, "panel routing-groups-panel"),
-    element("h2", "Группы правил (" + groups.length + ")"),
+    children(element("div", undefined, "rg-head"),
+      element("h2", "Группы правил (" + groups.length + ")"),
+      presetBar),
     groupsScroll);
 
   return [children(element("div", undefined, "routing-fixed-layout"), diagram, groupsPanel)];

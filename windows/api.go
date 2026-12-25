@@ -86,6 +86,7 @@ func (app *application) getRuntime(w http.ResponseWriter, r *http.Request) {
 	e := app.core
 	status := app.connStatus
 	statusErr := app.connError
+	fallbackID := app.state.FallbackProfile
 	if status == "" {
 		if e != nil {
 			status = "connected"
@@ -141,13 +142,29 @@ func (app *application) getRuntime(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	active := make(map[string]string)
-	if full || view == "routing" {
+	activeNodeTag := ""
+	activeNodeName := ""
+	fallbackActive := false
+	if full || view == "routing" || view == "home" || fallbackID != "" {
 		var details struct {
 			Proxies map[string]struct{ Now string }
 		}
 		if e.call(r.Context(), "/proxies", &details) == nil {
 			if p, ok := details.Proxies["proxy"]; ok && p.Now != "" {
 				active["proxy"] = p.Now
+				activeNodeTag = p.Now
+			}
+			if pa, ok := details.Proxies["proxy-auto"]; ok && pa.Now != "" {
+				active["proxy-auto"] = pa.Now
+				if activeNodeTag == "proxy-auto" {
+					activeNodeTag = pa.Now
+					if fallbackID != "" && pa.Now == "node-"+fallbackID {
+						fallbackActive = true
+					}
+				}
+			}
+			if activeNodeTag != "" {
+				activeNodeName = e.routeLabels[activeNodeTag]
 			}
 		}
 	}
@@ -187,7 +204,8 @@ func (app *application) getRuntime(w http.ResponseWriter, r *http.Request) {
 		"running": true, "status": "connected", "statusError": "", "port": e.port, "logs": logsPayload,
 		"connections": connPayload, "connectionError": err != nil, "startedAt": e.startedAt, "capture": e.capture, "routeLabels": e.routeLabels,
 		"downBps": e.downBps.Load(), "upBps": e.upBps.Load(), "downTotal": downTotal, "upTotal": upTotal,
-		"activeMembers": active, "recordedDomains": recorded, "recordStartedAt": recordStarted, "recording": recording,
+		"activeMembers": active, "activeNodeTag": activeNodeTag, "activeNodeName": activeNodeName, "fallbackActive": fallbackActive,
+		"recordedDomains": recorded, "recordStartedAt": recordStarted, "recording": recording,
 	})
 }
 
@@ -562,6 +580,15 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 			return nil, err
 		}
 		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
+	case "apply-rule-preset":
+		g, err := applyRulePreset(&app.state.Routing, input.Value)
+		if err != nil {
+			return nil, err
+		}
+		if err := app.save(); err != nil {
+			return nil, err
+		}
+		return object{"group": g.Name, "reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
 	case "add-rules-to-group":
 		if input.RuleGroup == nil || strings.TrimSpace(input.RuleGroup.Name) == "" {
 			return nil, fmt.Errorf("укажите группу правил")
