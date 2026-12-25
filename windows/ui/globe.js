@@ -596,9 +596,13 @@ window.RouteGlobe = (function () {
     };
   }
 
+  function wrapLon(lon) {
+    return ((((lon + 180) % 360) + 360) % 360) - 180;
+  }
+
   function lerpAngle(a, b, t) {
-    const diff = ((b - a + 540) % 360) - 180;
-    return a + diff * t;
+    const diff = ((((b - a + 180) % 360) + 360) % 360) - 180;
+    return wrapLon(a + diff * t);
   }
 
   // Exact orthographic hemisphere clipper: clips a 3D ring against z >= 0 and stitches
@@ -763,7 +767,7 @@ window.RouteGlobe = (function () {
     const onMove = e => {
       canvas.style.cursor = activeState.connected ? "default" : (isDragging ? "grabbing" : "grab");
       if (!isDragging || activeState.connected) return;
-      idleLon -= (e.clientX - lastX) * 0.35;
+      idleLon = wrapLon(idleLon - (e.clientX - lastX) * 0.35);
       idleLat = Math.max(-55, Math.min(65, idleLat + (e.clientY - lastY) * 0.25));
       lastX = e.clientX;
       lastY = e.clientY;
@@ -950,8 +954,7 @@ window.RouteGlobe = (function () {
 
         // Gentle living rotation when disconnected & idle (pauses while dragging)
         if (!connected && phase === "idle" && !isDragging && !reduced) {
-          idleLon += 0.045 * dtScale;
-          if (idleLon > 180) idleLon -= 360;
+          idleLon = wrapLon(idleLon + 0.045 * dtScale);
         }
 
         const targetLon = connected ? activeState.lon : idleLon;

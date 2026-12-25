@@ -348,6 +348,15 @@ func (e *engine) verifyServerReachable(ctx context.Context, s state) error {
 
 func (e *engine) streamTraffic() {
 	streamClient := &http.Client{Transport: e.apiClient.Transport}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-e.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 	backoff := time.Second
 	for {
 		select {
@@ -355,20 +364,13 @@ func (e *engine) streamTraffic() {
 			return
 		default:
 		}
-		ctx, cancel := context.WithCancel(context.Background())
-		go func() {
-			<-e.done
-			cancel()
-		}()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+loopback(e.apiPort)+"/traffic", nil)
 		if err != nil {
-			cancel()
 			return
 		}
 		req.Header.Set("Authorization", "Bearer "+e.secret)
 		resp, err := streamClient.Do(req)
 		if err != nil {
-			cancel()
 			select {
 			case <-e.done:
 				return
@@ -392,7 +394,6 @@ func (e *engine) streamTraffic() {
 			}
 		}
 		resp.Body.Close()
-		cancel()
 		select {
 		case <-e.done:
 			return

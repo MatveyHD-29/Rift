@@ -37,6 +37,8 @@ import java.net.URL
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
+private val ANSI_COLOR_REGEX = Regex("\u001B\\[[0-9;]*m")
+
 class RiftVpnService : VpnService() {
 
     companion object {
@@ -303,7 +305,7 @@ class RiftVpnService : VpnService() {
                     runCatching {
                         proc.inputStream.bufferedReader().useLines { lines ->
                             lines.forEach { rawLine ->
-                                val line = rawLine.replace(Regex("\u001B\\[[0-9;]*m"), "")
+                                val line = rawLine.replace(ANSI_COLOR_REGEX, "")
                                 synchronized(logLines) {
                                     if (logLines.size >= 350) logLines.removeFirst()
                                     logLines.addLast(line)

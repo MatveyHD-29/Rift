@@ -186,17 +186,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
   overflow: hidden;
 }
 
-/* ================= LEFT SIDEBAR (CENTERED ABOVE THEME CAPSULE) ================= */
+/* ================= LEFT SIDEBAR (TOP LOGO + CENTERED CAPSULE + BOTTOM THEME CAPSULE) ================= */
 .sidebar-left {
   position: relative;
   z-index: 2;
   background: transparent;
   border: none;
-  padding: 16px 0 16px 16px;
+  padding: 10px 0 16px 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 80px;
   height: 100%;
   overflow: visible;
@@ -205,7 +205,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .sidebar-capsule {
   margin: auto 0;
   width: 60px;
-  padding: 14px 8px;
+  padding: 12px 8px;
   border-radius: 30px;
   background: var(--surface-card);
   border: 1px solid var(--line-control);
@@ -213,7 +213,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
+}
+
+.sidebar-divider {
+  width: 24px;
+  height: 1px;
+  background: var(--line-control);
+  margin: 2px 0;
+  flex-shrink: 0;
 }
 
 .sidebar-theme-dock {
@@ -636,10 +644,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
   position: relative;
   z-index: 1;
   background: var(--ground-page);
-  padding: 24px 32px;
+  padding: 10px 28px 20px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   min-width: 0;
   height: 100%;
   overflow: hidden;

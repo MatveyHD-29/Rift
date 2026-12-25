@@ -399,6 +399,10 @@ internal fun RoutingScreen(
 
 private data class InstalledAppItem(val label: String, val pkg: String, val icon: ImageBitmap?)
 
+private object InstalledAppsCache {
+    @Volatile var items: List<InstalledAppItem>? = null
+}
+
 @Composable
 private fun AppsRoutingSection(
     p: RpPalette,
@@ -408,10 +412,11 @@ private fun AppsRoutingSection(
 ) {
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
-    var installed by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
+    var installed by remember { mutableStateOf(InstalledAppsCache.items ?: emptyList()) }
 
     LaunchedEffect(Unit) {
-        installed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (InstalledAppsCache.items != null) return@LaunchedEffect
+        val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val pm = context.packageManager
             val mainIntent = android.content.Intent(android.content.Intent.ACTION_MAIN)
                 .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
@@ -426,6 +431,8 @@ private fun AppsRoutingSection(
                 }
                 .sortedBy { it.label.lowercase() }
         }
+        InstalledAppsCache.items = loaded
+        installed = loaded
     }
 
     val filtered = remember(installed, search, state.selectedApps) {

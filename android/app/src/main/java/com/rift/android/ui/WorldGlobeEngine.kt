@@ -76,10 +76,11 @@ internal object WorldMapStore {
     }
 }
 
+internal fun wrapLon(lon: Double): Double = ((((lon + 180.0) % 360.0) + 360.0) % 360.0) - 180.0
+
 internal fun lerpAngle(a: Double, b: Double, t: Double): Double {
-    var d = ((b - a + 540.0) % 360.0) - 180.0
-    if (d < -180.0) d += 360.0
-    return a + d * t
+    val d = ((((b - a + 180.0) % 360.0) + 360.0) % 360.0) - 180.0
+    return wrapLon(a + d * t)
 }
 
 internal val SCRAMBLE_GLYPHS = charArrayOf('·', ':', '/', '_', '-', '0', '1', 'a', 'c', 'e', 'o', 'x')
