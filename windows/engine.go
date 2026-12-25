@@ -52,7 +52,7 @@ type engine struct {
 }
 
 const (
-	urlTestEndpoint  = "http://www.gstatic.com/generate_204"
+	urlTestEndpoint  = "http://cp.cloudflare.com/generate_204"
 	urlTestTimeoutMs = 5000
 )
 

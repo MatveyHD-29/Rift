@@ -395,6 +395,9 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 			respond(w, 400, object{"error": err.Error()})
 			return
 		}
+		if rtt, rErr := tcpPingProfile(r.Context(), target); rErr == nil && rtt > 0 && rtt < delay {
+			delay = rtt
+		}
 		respond(w, 200, object{"delay": delay, "mode": "urltest"})
 		return
 	}

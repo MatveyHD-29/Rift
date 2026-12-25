@@ -323,11 +323,30 @@ class AppRepository(private val context: Context) {
                 } else {
                     ensureProbeClash()?.measureProxyDelay("node-${profile.id}") ?: 0
                 }
-                if (ms > 0) "$ms мс" else "недоступен"
+                if (ms > 0) {
+                    val rtt = measureServerRtt(profile)
+                    val shown = if (rtt in 1 until ms) rtt else ms
+                    "$shown мс"
+                } else "недоступен"
             }.getOrDefault("недоступен")
             _pings.value = _pings.value + (profile.id to result)
             result
         }
+    }
+
+    private fun measureServerRtt(profile: Profile): Int {
+        val host = profile.server.trim()
+        val port = profile.serverPort
+        if (host.isEmpty() || port <= 0) return 0
+        val proto = profile.type.lowercase()
+        if (proto == "hysteria2" || proto == "hysteria" || proto == "wireguard" || proto == "tuic") return 0
+        return runCatching {
+            val start = System.nanoTime()
+            java.net.Socket().use { sock ->
+                sock.connect(java.net.InetSocketAddress(host, port), 2500)
+            }
+            ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
+        }.getOrDefault(0)
     }
 
     fun exportBackupJson(): String = BackupCodec.exportBackupJson(_state.value)
