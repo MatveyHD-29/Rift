@@ -123,7 +123,7 @@ internal fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { openSection = if (isOpen) "" else key }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -131,14 +131,15 @@ internal fun SettingsScreen(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(RoundedCornerShape(RiftRadius.Small))
-                            .background(if (isOpen) p.navActiveBg else p.panel),
+                            .background(if (isOpen) p.elevated else p.input)
+                            .border(1.dp, p.line, RoundedCornerShape(RiftRadius.Small)),
                         contentAlignment = Alignment.Center
                     ) {
-                        icon(if (isOpen) p.navActiveInk else p.secondary)
+                        icon(if (isOpen) p.ink else p.muted)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        CipherRevealText(text = title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = p.ink, durationMs = 220L)
-                        CipherRevealText(text = subtitle, fontSize = 11.5.sp, color = p.secondary, durationMs = 240L, delayMs = 25L)
+                        CipherRevealText(text = title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.ink, durationMs = 220L)
+                        CipherRevealText(text = subtitle, fontSize = 12.sp, color = p.secondary, durationMs = 240L, delayMs = 25L)
                     }
                     Icon(
                         Icons.Outlined.ExpandMore,
@@ -170,25 +171,24 @@ internal fun SettingsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(top = 6.dp, bottom = LocalBottomBarPadding.current + 16.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = LocalBottomBarPadding.current + 16.dp)
     ) {
-        // Standalone top Update card (1:1 with AI Studio screenshot 3)
         item {
             Surface(
                 shape = RoundedCornerShape(RiftRadius.Panel),
                 color = p.card,
                 border = BorderStroke(1.dp, p.line),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(Modifier.weight(1f).clickable { Updater.openGithub(context) }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        CipherRevealText(text = "Обновление", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = p.ink, durationMs = 200L)
+                        CipherRevealText(text = "Обновление", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = p.ink, durationMs = 200L)
                         CipherRevealText(
                             text = when {
                                 updating && downloadProgress in 0..100 -> "Скачивание… $downloadProgress%"
@@ -196,7 +196,8 @@ internal fun SettingsScreen(
                                 availableUpdate?.available == true -> "Доступна версия v${availableUpdate.latestVersion}"
                                 else -> "Текущая версия v${Updater.CURRENT_VERSION}"
                             },
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
                             color = if (availableUpdate?.available == true) p.accent else p.secondary,
                             durationMs = 240L,
                             delayMs = 25L
@@ -226,15 +227,15 @@ internal fun SettingsScreen(
                             }
                         },
                         shape = RoundedCornerShape(RiftRadius.Control),
-                        color = if (availableUpdate?.available == true) p.navActiveBg else p.elevated,
-                        border = BorderStroke(1.dp, if (availableUpdate?.available == true) p.navActiveBorder else p.lineStrong)
+                        color = if (availableUpdate?.available == true) p.controlBg else p.elevated,
+                        border = BorderStroke(1.dp, if (availableUpdate?.available == true) p.controlBg else p.lineStrong)
                     ) {
                         Text(
                             text = if (availableUpdate?.available == true) "Обновить" else "Проверить",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (availableUpdate?.available == true) p.navActiveInk else p.ink,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (availableUpdate?.available == true) p.controlFg else p.ink,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
                     }
                 }

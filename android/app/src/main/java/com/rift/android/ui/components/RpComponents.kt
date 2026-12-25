@@ -105,13 +105,13 @@ internal fun PillBtn(
         border = BorderStroke(1.dp, if (primary) p.controlBg else p.lineStrong)
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = if (primary) p.controlFg else p.ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -134,21 +134,21 @@ internal fun RpDialog(
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            shape = RoundedCornerShape(22.dp),
-            color = p.page,
+            shape = RoundedCornerShape(RiftRadius.Panel),
+            color = p.card,
             border = BorderStroke(1.dp, p.lineStrong),
-            shadowElevation = 18.dp
+            shadowElevation = 12.dp
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = p.ink)
+                    Text(title, fontWeight = FontWeight.Medium, fontSize = 16.sp, color = p.ink)
                     IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Outlined.Close, contentDescription = "Закрыть", tint = p.muted, modifier = Modifier.size(18.dp))
                     }
@@ -171,16 +171,16 @@ internal fun RpDialog(
 internal fun RpChip(p: RpPalette, text: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(30.dp),
-        color = if (selected) p.controlBg else p.panel,
-        border = BorderStroke(1.2.dp, if (selected) p.controlBg else p.lineStrong)
+        shape = RoundedCornerShape(RiftRadius.Control),
+        color = if (selected) p.elevated else p.card,
+        border = BorderStroke(1.dp, if (selected) p.lineStrong else p.line)
     ) {
         Text(
             text = text,
-            fontSize = 11.5.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) p.controlFg else p.ink,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            color = if (selected) p.ink else p.secondary,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
     }
 }

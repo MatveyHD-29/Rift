@@ -142,7 +142,7 @@ internal fun LogsScreen(
             if (subTab == 0) {
                 RpChip(
                     p = p,
-                    text = if (hideAdded) "Новые ✓" else "Скрыть доб.",
+                    text = if (hideAdded) "Новые" else "Скрыть доб.",
                     selected = hideAdded
                 ) { hideAdded = !hideAdded }
             }
@@ -152,10 +152,10 @@ internal fun LogsScreen(
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
-                placeholder = { Text("Поиск домена…", fontSize = 13.sp) },
+                placeholder = { Text("Поиск", fontSize = 13.sp) },
                 singleLine = true,
                 colors = rpFieldColors(p),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(RiftRadius.Control),
                 trailingIcon = if (search.isNotEmpty()) {
                     {
                         IconButton(onClick = { search = "" }, modifier = Modifier.size(28.dp)) {
@@ -163,13 +163,13 @@ internal fun LogsScreen(
                         }
                     }
                 } else null,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
             )
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 72.dp)
                 ) {
                     if (visibleDomains.isEmpty()) {
@@ -213,7 +213,7 @@ internal fun LogsScreen(
                             color = cardBg,
                             border = BorderStroke(1.dp, cardBorder)
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -235,19 +235,19 @@ internal fun LogsScreen(
                                     CipherRevealText(
                                         text = "*.${g.baseDomain}",
                                         fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 13.sp,
                                         color = p.ink,
                                         durationMs = 220L,
                                         modifier = Modifier.weight(1f)
                                     )
                                     if (existingGroup != null) {
                                         Surface(
-                                            shape = RoundedCornerShape(RiftRadius.Pill),
+                                            shape = RoundedCornerShape(RiftRadius.Small),
                                             color = p.ok.copy(alpha = 0.14f)
                                         ) {
                                             Text(
-                                                "✓ $existingGroup",
+                                                existingGroup,
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = p.ok,

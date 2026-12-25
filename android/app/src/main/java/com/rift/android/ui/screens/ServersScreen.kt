@@ -111,20 +111,18 @@ internal fun ServersScreen(
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 78.dp + LocalBottomBarPadding.current)
+            contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp + LocalBottomBarPadding.current)
         ) {
             if (locals.isNotEmpty()) {
                 item(key = "locals-header") {
-                    CipherRevealText(
-                        text = "ЛОКАЛЬНЫЕ (${locals.size})",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.4.sp,
+                    Text(
+                        text = "Локальные (${locals.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                         color = p.muted,
-                        durationMs = 380L,
-                        modifier = Modifier.padding(top = 4.dp, start = 2.dp)
+                        modifier = Modifier.padding(top = 4.dp, start = 4.dp)
                     )
                 }
                 items(locals.indices.toList(), key = { locals[it].id }) { idx ->
@@ -248,15 +246,15 @@ internal fun ServersScreen(
             }
         }
 
-        // Thumb-friendly centered floating bottom capsule: [ ⚡ Пинг | + Добавить ]
+        // Thumb-friendly centered floating bottom bar: [ ⚡ Пинг | + Добавить ]
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 12.dp),
-            shape = RoundedCornerShape(RiftRadius.Pill),
-            color = p.elevated,
+            shape = RoundedCornerShape(RiftRadius.Card),
+            color = p.card,
             border = BorderStroke(1.dp, p.lineStrong),
-            shadowElevation = 10.dp
+            shadowElevation = 8.dp
         ) {
             Row(
                 modifier = Modifier.padding(4.dp),
@@ -269,32 +267,32 @@ internal fun ServersScreen(
                             scope.launch { state.profiles.forEach { launch { repository.pingProfile(it) } } }
                         }
                     },
-                    shape = RoundedCornerShape(RiftRadius.Pill),
+                    shape = RoundedCornerShape(RiftRadius.Control),
                     color = Color.Transparent
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(Icons.Outlined.Bolt, "Пинг всех", Modifier.size(16.dp), tint = p.ink)
-                        Text("Пинг", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                        Text("Пинг", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = p.ink)
                     }
                 }
-                Box(Modifier.width(1.dp).height(18.dp).background(p.lineSubtle))
+                Box(Modifier.width(1.dp).height(20.dp).background(p.lineSubtle))
                 Surface(
                     onClick = { showAddModal = true },
-                    shape = RoundedCornerShape(RiftRadius.Pill),
-                    color = p.navActiveBg,
-                    border = BorderStroke(1.dp, p.navActiveBorder)
+                    shape = RoundedCornerShape(RiftRadius.Control),
+                    color = p.controlBg,
+                    border = BorderStroke(1.dp, p.controlBg)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Outlined.Add, "Добавить", Modifier.size(16.dp), tint = p.navActiveInk)
-                        Text("Добавить", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = p.navActiveInk)
+                        Icon(Icons.Outlined.Add, "Добавить", Modifier.size(16.dp), tint = p.controlFg)
+                        Text("Добавить", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = p.controlFg)
                     }
                 }
             }
@@ -453,9 +451,8 @@ private fun ServerRow(
     } else {
         "${profile.shortProto} · $rawAddr"
     }
-    val subtitleLine = if (profile.isInsecureTls) "$baseSubtitle · ⚠ TLS" else baseSubtitle
+    val subtitleLine = if (profile.isInsecureTls) "$baseSubtitle · TLS off" else baseSubtitle
 
-    // Individual flat Rift server card (1:1 with user's screenshot: bare DE code | bold title + proto · loc | bordered ping pill | ✎ ×)
     Surface(
         shape = RoundedCornerShape(RiftRadius.Card),
         modifier = Modifier
@@ -463,21 +460,32 @@ private fun ServerRow(
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(RiftRadius.Card))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
-        color = if (selected) p.navActiveBg else p.card,
-        border = BorderStroke(1.dp, if (selected) p.navActiveBorder else p.line)
+        color = if (selected) p.elevated else p.card,
+        border = BorderStroke(1.dp, if (selected) p.accent.copy(alpha = 0.60f) else p.line)
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (nodeCode.length == 2) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(RiftRadius.Small))
+                    .background(p.input)
+                    .border(
+                        1.dp,
+                        if (selected) p.accent.copy(alpha = 0.35f) else p.line,
+                        RoundedCornerShape(RiftRadius.Small)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
-                    text = nodeCode,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = p.ink,
-                    modifier = Modifier.width(24.dp),
+                    text = if (nodeCode.length == 2) nodeCode else "—",
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    color = if (selected) p.ink else p.secondary,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -485,26 +493,27 @@ private fun ServerRow(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 CipherRevealText(
                     text = cleanTitle,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp,
                     color = p.ink,
                     durationMs = 220L,
                     delayMs = cascadeDelayMs
                 )
                 CipherRevealText(
                     text = subtitleLine,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
                     color = p.muted,
                     durationMs = 240L,
                     delayMs = cascadeDelayMs + 20L
                 )
             }
             RiftPingBadge(ping = ping, p = p, onClick = onPing)
-            IconButton(onClick = onRename, modifier = Modifier.size(24.dp)) {
-                Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(14.dp), tint = p.muted)
+            IconButton(onClick = onRename, modifier = Modifier.size(28.dp)) {
+                Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(16.dp), tint = p.muted)
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
-                Icon(Icons.Outlined.Close, "Удалить", Modifier.size(14.dp), tint = p.muted)
+            IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                Icon(Icons.Outlined.Close, "Удалить", Modifier.size(16.dp), tint = p.muted)
             }
         }
     }

@@ -103,10 +103,9 @@ internal fun RoutingScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(top = 6.dp, start = 12.dp, end = 12.dp)) {
-            // 2 compact tabs: Домены / Приложения (NO Конфиг!)
+        Column(Modifier.fillMaxSize().padding(top = 8.dp, start = 16.dp, end = 16.dp)) {
             Row(
-                Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                Modifier.fillMaxWidth().padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -118,8 +117,8 @@ internal fun RoutingScreen(
                 AppsRoutingSection(p = p, state = state, repository = repository, onNotify = onNotify)
             } else {
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 78.dp + LocalBottomBarPadding.current)
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 80.dp + LocalBottomBarPadding.current)
                 ) {
                     item {
                         Surface(
@@ -127,8 +126,8 @@ internal fun RoutingScreen(
                             color = p.card,
                             border = BorderStroke(1.dp, p.line)
                         ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Весь остальной трафик", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = p.ink)
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Весь остальной трафик", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = p.ink)
                                 RiftSegmentedControl(
                                     p = p,
                                     options = listOf("PROXY" to "Через VPN", "DIRECT" to "Напрямую"),
@@ -144,21 +143,21 @@ internal fun RoutingScreen(
                     item {
                         Row(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Пресеты:", fontSize = 12.sp, color = p.muted)
+                            Text("Пресеты", fontSize = 12.sp, color = p.muted)
                             listOf("ru" to "+ RU", "ai" to "+ AI", "ads" to "+ Реклама").forEach { (key, label) ->
                                 Surface(
                                     onClick = {
                                         repository.update { it.copy(routing = SingBoxCompiler.applyPreset(it.routing, key)) }
                                         onNotify("Пресет «${label.removePrefix("+ ")}» добавлен")
                                     },
-                                    shape = RoundedCornerShape(RiftRadius.Pill),
-                                    color = p.panel,
+                                    shape = RoundedCornerShape(RiftRadius.Control),
+                                    color = p.card,
                                     border = BorderStroke(1.dp, p.line)
                                 ) {
-                                    Text(label, fontSize = 12.sp, color = p.ink, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                                 }
                             }
                         }
@@ -181,20 +180,20 @@ internal fun RoutingScreen(
                             color = p.card,
                             border = BorderStroke(1.dp, p.line)
                         ) {
-                            Column(Modifier.padding(14.dp)) {
+                            Column(Modifier.padding(16.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Row(
                                         Modifier.weight(1f).clickable {
                                             expanded = if (isOpen) expanded - g.name else expanded + g.name
                                         },
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        RuleGroupIcon(g.icon, 20.dp)
+                                        RuleGroupIcon(g.icon, 18.dp)
                                         Column {
                                             CipherRevealText(
                                                 text = g.name,
-                                                fontWeight = FontWeight.SemiBold,
+                                                fontWeight = FontWeight.Medium,
                                                 fontSize = 14.sp,
                                                 color = p.ink,
                                                 durationMs = 400L,
@@ -202,7 +201,8 @@ internal fun RoutingScreen(
                                             )
                                             CipherRevealText(
                                                 text = "${g.policy} · правил: ${g.rules.size}",
-                                                fontSize = 11.sp,
+                                                fontSize = 12.sp,
+                                                fontFamily = FontFamily.Monospace,
                                                 color = p.muted,
                                                 durationMs = 420L,
                                                 delayMs = (idx.coerceAtMost(8) * 30L) + 25L
