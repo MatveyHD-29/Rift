@@ -106,24 +106,24 @@ window.RouteGlobe = (function () {
   let idleLon = NEUTRAL_LOC.lon, idleLat = NEUTRAL_LOC.lat, isDragging = false, dragMoved = false, downX = 0, downY = 0, lastX = 0, lastY = 0;
   let wasConnected = false;
   let hasInitState = false;
-  // Snappy symmetric transition timing & surgical glitch tuning constants
-  const GLITCH_MS = 390;          // readable surgical rift pulse (360–420 ms)
+  // Snappy symmetric transition timing & wide-globe rift glitch constants
+  const GLITCH_MS = 460;          // bold rift pulse across most of the globe
   const GLITCH_TUNING = {
-    stepMs: 36,                   // stepped cadence per burst
-    holdRatio: 0.28,              // keep full/high intensity for first 28% (~109 ms)
-    decayPower: 1.3,              // smooth ease-out (1 - k)^1.3 after impulse hold
-    sliceMin: 2,                  // min horizontal clip slices with X-shift & chromatic contour split
-    sliceMax: 4,                  // max horizontal clip slices (rest of globe stays crisp)
-    sliceHeightMin: 6,            // min horizontal slice height (px)
-    sliceHeightMax: 16,           // max horizontal slice height (px)
-    minShiftX: 4,                 // min horizontal X-shift inside slices (px)
-    maxShiftX: 7.5,               // max horizontal X-shift inside slices (px, ~6–8 px)
-    contourAlphaCyan: 0.50,       // chromatic cyan contour split inside slices (0.42–0.55)
-    contourAlphaWhite: 0.42,      // chromatic white contour split inside slices (0.42–0.55)
-    lineMin: 3,                   // min fine horizontal scanlines
-    lineMax: 5,                   // max fine horizontal scanlines (~3–5 total)
-    lineAlphaWhite: 0.44,         // white scanline peak opacity (0.35–0.50)
-    lineAlphaCyan: 0.58,          // cyan scanline peak opacity (0.45–0.65)
+    stepMs: 32,                   // stepped cadence per burst
+    holdRatio: 0.34,              // hold high intensity across first 34%
+    decayPower: 1.2,              // smooth ease-out after impulse hold
+    sliceMin: 5,                  // min horizontal clip slices across the globe
+    sliceMax: 8,                  // max horizontal clip slices covering most of the globe
+    sliceHeightMin: 10,           // min horizontal slice height (px)
+    sliceHeightMax: 28,           // max horizontal slice height (px)
+    minShiftX: 7,                 // min horizontal X-shift inside slices (px)
+    maxShiftX: 14,                // max horizontal X-shift inside slices (px)
+    contourAlphaCyan: 0.62,       // chromatic cyan contour split inside slices
+    contourAlphaWhite: 0.52,      // chromatic white contour split inside slices
+    lineMin: 6,                   // min fine horizontal scanlines
+    lineMax: 10,                  // max fine horizontal scanlines
+    lineAlphaWhite: 0.52,         // white scanline peak opacity
+    lineAlphaCyan: 0.68,          // cyan scanline peak opacity
     edgeExtendMin: 6,             // min soft overhang past sphere rim (px)
     edgeExtendMax: 14,            // max soft overhang past sphere rim (px)
     rimAlpha: 0.36                // subtle rim glint on glitch peak

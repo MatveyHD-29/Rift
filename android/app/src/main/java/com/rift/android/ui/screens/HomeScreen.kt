@@ -229,12 +229,12 @@ internal fun HomeScreen(
                 ) {
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         Surface(
-                            shape = RoundedCornerShape(RiftRadius.Control),
+                            shape = RoundedCornerShape(RiftRadius.Pill),
                             color = p.card.copy(alpha = 0.94f),
                             border = BorderStroke(1.dp, p.line)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -252,7 +252,7 @@ internal fun HomeScreen(
 
                     if (coordLabel.isNotBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(RiftRadius.Control),
+                            shape = RoundedCornerShape(RiftRadius.Pill),
                             color = p.card.copy(alpha = 0.94f),
                             border = BorderStroke(1.dp, p.line)
                         ) {
@@ -263,7 +263,7 @@ internal fun HomeScreen(
                                 color = p.secondary,
                                 tabularNums = true,
                                 durationMs = 240L,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -313,22 +313,22 @@ internal fun HomeScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .padding(12.dp),
-                    shape = RoundedCornerShape(RiftRadius.Control),
+                    shape = RoundedCornerShape(RiftRadius.Pill),
                     color = p.card.copy(alpha = 0.94f),
                     border = BorderStroke(1.dp, p.line)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (activeNodeCode.length == 2) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(RiftRadius.Xs))
+                                    .clip(RoundedCornerShape(RiftRadius.Pill))
                                     .background(p.input)
-                                    .border(1.dp, p.line, RoundedCornerShape(RiftRadius.Xs))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    .border(1.dp, p.line, RoundedCornerShape(RiftRadius.Pill))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -434,12 +434,12 @@ internal fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
                 ) {
-                    Text(
+                    CipherRevealText(
                         text = "Загрузка",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Normal,
                         color = p.muted,
-                        maxLines = 1
+                        durationMs = 220L
                     )
                     Row(
                         verticalAlignment = Alignment.Bottom,
@@ -512,12 +512,12 @@ internal fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
                 ) {
-                    Text(
+                    CipherRevealText(
                         text = "Отдача",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Normal,
                         color = p.muted,
-                        maxLines = 1
+                        durationMs = 220L
                     )
                     Row(
                         verticalAlignment = Alignment.Bottom,

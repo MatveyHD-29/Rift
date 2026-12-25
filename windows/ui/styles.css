@@ -68,12 +68,12 @@
   --warn: #d97706;
   --error: #dc2626;
 
-  /* Nested radius scale */
-  --radius-panel: 16px;
-  --radius-card: 12px;
-  --radius-control: 8px;
-  --radius-sm: 6px;
-  --radius-xs: 4px;
+  /* Nested radius scale (soft big roundings + capsules) */
+  --radius-panel: 24px;
+  --radius-card: 18px;
+  --radius-control: 14px;
+  --radius-sm: 10px;
+  --radius-xs: 8px;
   --radius-pill: 999px;
 
   /* Active navigation tokens */
@@ -174,11 +174,11 @@ html, body {
 
 button, input, select, textarea { font: inherit; color: inherit; }
 
-/* ================= 2-COLUMN SHELL (PERMANENT 64px RAIL) ================= */
+/* ================= 2-COLUMN SHELL (FLOATING VERTICAL CAPSULE RAIL) ================= */
 .app-shell {
   position: relative;
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-columns: 80px minmax(0, 1fr);
   height: 100vh;
   max-width: 1600px;
   margin: 0 auto;
@@ -186,18 +186,22 @@ button, input, select, textarea { font: inherit; color: inherit; }
   overflow: hidden;
 }
 
-/* ================= LEFT SIDEBAR (FIXED 64px RAIL) ================= */
+/* ================= LEFT SIDEBAR (VERTICAL FLOATING CAPSULE) ================= */
 .sidebar-left {
   position: relative;
-  z-index: 1;
-  background: var(--surface-rail);
-  border-right: 1px solid var(--line-rail);
-  padding: 20px 12px 64px;
+  z-index: 2;
+  background: var(--surface-card);
+  border: 1px solid var(--line-control);
+  border-radius: 32px;
+  margin: 16px 0 16px 16px;
+  padding: 16px 10px 64px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
-  height: 100%;
+  gap: 14px;
+  width: 64px;
+  height: calc(100% - 32px);
+  box-shadow: var(--shadow-capsule);
   overflow: hidden;
 }
 
@@ -236,15 +240,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .theme-toggle {
   position: absolute;
-  bottom: 16px;
+  bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
   width: 40px;
   height: 40px;
   padding: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line-control);
-  background: var(--surface-card);
+  background: var(--surface-elevated);
   color: var(--ink-secondary);
   box-shadow: var(--shadow-control);
   flex-shrink: 0;
@@ -508,10 +512,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   padding: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-muted);
@@ -548,14 +552,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   color: var(--nav-active-ink);
 }
 .nav-item[aria-current="page"]::before {
-  content: "";
-  position: absolute;
-  left: -12px;
-  top: 10px;
-  bottom: 10px;
-  width: 2px;
-  border-radius: 0 2px 2px 0;
-  background: var(--accent-halo);
+  display: none;
 }
 
 :root[data-theme="dark"] .nav-item:hover {
@@ -697,8 +694,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* Buttons & Controls */
 button {
   height: 36px;
-  padding: 0 14px;
-  border-radius: var(--radius-control);
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line-control);
   background: var(--surface-card);
   color: var(--ink-primary);
@@ -725,7 +722,7 @@ button.primary {
 button.primary:hover:not(:disabled) { opacity: 0.88; }
 button.danger { color: var(--error); border-color: rgba(220, 38, 38, 0.3); }
 button.danger:hover:not(:disabled) { background: rgba(220, 38, 38, 0.08); }
-button.icon { width: 36px; height: 36px; padding: 0; border-radius: var(--radius-control); }
+button.icon { width: 36px; height: 36px; padding: 0; border-radius: var(--radius-pill); }
 button:focus-visible,
 .nav-item:focus-visible,
 .node-pill-btn:focus-visible,
@@ -1032,7 +1029,7 @@ textarea { width: 100%; min-height: 120px; resize: vertical; font: 12px/1.5 var(
   align-items: center;
   gap: 4px;
   padding: 4px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-pill);
   background: var(--ground-page);
   border: 1px solid var(--line-card);
   flex-shrink: 0;
@@ -1040,7 +1037,7 @@ textarea { width: 100%; min-height: 120px; resize: vertical; font: 12px/1.5 var(
 .seg-btn {
   height: 28px;
   padding: 0 12px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-secondary);
@@ -1786,8 +1783,8 @@ pre {
   align-items: center;
   gap: 8px;
   height: 36px;
-  padding: 0 12px;
-  border-radius: var(--radius-control);
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
   background: var(--surface-input);
   border: 1px solid var(--line-input);
   transition: border-color 140ms var(--ease-ui);
@@ -1806,8 +1803,8 @@ pre {
 .filter-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
 .filter-tab {
   height: 32px;
-  padding: 0 12px;
-  border-radius: var(--radius-control);
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-secondary);
@@ -1937,9 +1934,9 @@ pre {
   font-size: 11px;
   font-weight: 500;
   line-height: 1;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
   background: var(--surface-input);
   border: 1px solid var(--line-subtle);
   color: var(--ink-secondary);

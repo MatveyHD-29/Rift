@@ -93,7 +93,7 @@ internal fun PillBtn(
     onClick: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    val shape = RoundedCornerShape(RiftRadius.Control)
+    val shape = RoundedCornerShape(RiftRadius.Pill)
     Surface(
         onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -171,7 +171,7 @@ internal fun RpDialog(
 internal fun RpChip(p: RpPalette, text: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(RiftRadius.Control),
+        shape = RoundedCornerShape(RiftRadius.Pill),
         color = if (selected) p.elevated else p.card,
         border = BorderStroke(1.dp, if (selected) p.lineStrong else p.line)
     ) {

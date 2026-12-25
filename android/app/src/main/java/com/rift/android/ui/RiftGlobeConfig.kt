@@ -18,32 +18,32 @@ object RiftGlobeConfig {
     const val POWER_PULSE_MS: Int = 1200
 
     // Symmetric transition timings (matches windows/ui/globe.js)
-    const val GLITCH_MS: Long = 390L
+    const val GLITCH_MS: Long = 460L
     const val BREAK_MS: Long = 24L
     const val CONNECT_FLY_MS: Long = 780L
     const val DISCONNECT_FLY_MS: Long = 760L
     const val REVEAL_SCRAMBLE_MS: Long = 160L
     const val REVEAL_RADAR_MS: Long = 480L
 
-    // Surgical canvas glitch tuning (no dark veil over sphere)
-    const val GLITCH_STEP_MS: Long = 36L
-    const val GLITCH_HOLD_RATIO: Float = 0.28f
-    const val GLITCH_DECAY_POWER: Float = 1.3f
-    const val GLITCH_SLICE_MIN: Int = 2
-    const val GLITCH_SLICE_MAX: Int = 4
-    const val GLITCH_SLICE_HEIGHT_MIN: Float = 6f
-    const val GLITCH_SLICE_HEIGHT_MAX: Float = 16f
-    const val GLITCH_SHIFT_X_MIN: Float = 4f
-    const val GLITCH_SHIFT_X_MAX: Float = 7.5f
-    const val GLITCH_CONTOUR_ALPHA_CYAN: Float = 0.50f
-    const val GLITCH_CONTOUR_ALPHA_WHITE: Float = 0.42f
-    const val GLITCH_LINE_MIN: Int = 3
-    const val GLITCH_LINE_MAX: Int = 5
-    const val GLITCH_LINE_ALPHA_WHITE: Float = 0.44f
-    const val GLITCH_LINE_ALPHA_CYAN: Float = 0.58f
-    const val GLITCH_EDGE_EXTEND_MIN: Float = 6f
-    const val GLITCH_EDGE_EXTEND_MAX: Float = 14f
-    const val GLITCH_RIM_ALPHA: Float = 0.36f
+    // Stronger wide-globe canvas glitch tuning
+    const val GLITCH_STEP_MS: Long = 34L
+    const val GLITCH_HOLD_RATIO: Float = 0.34f
+    const val GLITCH_DECAY_POWER: Float = 1.25f
+    const val GLITCH_SLICE_MIN: Int = 5
+    const val GLITCH_SLICE_MAX: Int = 8
+    const val GLITCH_SLICE_HEIGHT_MIN: Float = 10f
+    const val GLITCH_SLICE_HEIGHT_MAX: Float = 28f
+    const val GLITCH_SHIFT_X_MIN: Float = 7f
+    const val GLITCH_SHIFT_X_MAX: Float = 14f
+    const val GLITCH_CONTOUR_ALPHA_CYAN: Float = 0.62f
+    const val GLITCH_CONTOUR_ALPHA_WHITE: Float = 0.52f
+    const val GLITCH_LINE_MIN: Int = 6
+    const val GLITCH_LINE_MAX: Int = 10
+    const val GLITCH_LINE_ALPHA_WHITE: Float = 0.52f
+    const val GLITCH_LINE_ALPHA_CYAN: Float = 0.68f
+    const val GLITCH_EDGE_EXTEND_MIN: Float = 10f
+    const val GLITCH_EDGE_EXTEND_MAX: Float = 22f
+    const val GLITCH_RIM_ALPHA: Float = 0.44f
 
     // Disconnect synchronized home + pins reveal window inside disc_glitch
     const val DISC_REVEAL_START: Float = 0.24f

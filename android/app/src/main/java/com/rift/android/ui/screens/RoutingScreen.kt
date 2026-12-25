@@ -153,11 +153,11 @@ internal fun RoutingScreen(
                                         repository.update { it.copy(routing = SingBoxCompiler.applyPreset(it.routing, key)) }
                                         onNotify("Пресет «${label.removePrefix("+ ")}» добавлен")
                                     },
-                                    shape = RoundedCornerShape(RiftRadius.Control),
+                                    shape = RoundedCornerShape(RiftRadius.Pill),
                                     color = p.card,
                                     border = BorderStroke(1.dp, p.line)
                                 ) {
-                                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
                                 }
                             }
                         }

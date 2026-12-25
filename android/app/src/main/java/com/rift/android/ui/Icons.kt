@@ -61,9 +61,9 @@ fun RiftLogo(style: String = "dark", size: Dp = 32.dp, modifier: Modifier = Modi
                 end = Offset(58f * s, 60f * s)
             )
             else -> Brush.linearGradient(
-                0.0f to Color(0xFF0F1D38),
-                0.52f to Color(0xFF0A1326),
-                1.0f to Color(0xFF060A14),
+                0.0f to Color(0xFF232325),
+                0.52f to Color(0xFF19191B),
+                1.0f to Color(0xFF141415),
                 start = Offset(8f * s, 4f * s),
                 end = Offset(56f * s, 60f * s)
             )
@@ -71,13 +71,13 @@ fun RiftLogo(style: String = "dark", size: Dp = 32.dp, modifier: Modifier = Modi
         val glyphColor = when (style) {
             "light" -> Color(0xFF0F172A)
             "metal" -> Color(0xFFF8FAFC)
-            else -> Color(0xFFFFFFFF)
+            else -> Color(0xFFEDEDED)
         }
         val borderColor = when (style) {
             "light" -> Color(0xFFCBD5E1)
             "blue" -> Color(0xFF93C5FD).copy(alpha = 0.38f)
             "metal" -> Color(0xFFCBD5E1).copy(alpha = 0.65f)
-            else -> Color(0xFF38BDF8).copy(alpha = 0.22f)
+            else -> Color(0xFFEDEDED).copy(alpha = 0.14f)
         }
         val borderWidth = if (style == "light" || style == "metal") 1.4f else 1.2f
         val pad = borderWidth * 0.5f

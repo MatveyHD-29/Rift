@@ -411,66 +411,80 @@ fun RiftApp(
                     }
                 }
 
-                // Exact mobile Rift Bottom Tab Navigation Bar (1:1 with AI Studio mockup)
+                // Floating Capsule Bottom Navigation Bar
                 if (!isWide) {
-                    HorizontalDivider(color = p.lineSubtle, thickness = 1.dp)
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(p.page)
                             .navigationBarsPadding()
-                            .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        phoneNavItems.forEach { (label, _, idx) ->
-                            val active = tab == idx || (idx == 2 && tab == 5)
-                            val tint by animateColorAsState(
-                                targetValue = if (active) p.navActiveInk else p.muted,
-                                animationSpec = tween(if (reducedRoot) 0 else 150),
-                                label = "nav_tint_$idx"
-                            )
-                            val bg by animateColorAsState(
-                                targetValue = if (active) p.navActiveBg else Color.Transparent,
-                                animationSpec = tween(if (reducedRoot) 0 else 150),
-                                label = "nav_bg_$idx"
-                            )
-                            val borderColor by animateColorAsState(
-                                targetValue = if (active) p.navActiveBorder else Color.Transparent,
-                                animationSpec = tween(if (reducedRoot) 0 else 150),
-                                label = "nav_border_$idx"
-                            )
-                            Column(
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(RiftRadius.Pill),
+                            color = p.card,
+                            border = BorderStroke(1.dp, p.lineStrong),
+                            shadowElevation = 10.dp
+                        ) {
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(RiftRadius.Control))
-                                    .background(bg)
-                                    .border(1.dp, borderColor, RoundedCornerShape(RiftRadius.Control))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = {
-                                            if (tab != idx) {
-                                                dockHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                tab = idx
-                                            }
-                                        }
-                                    )
-                                    .padding(horizontal = 2.dp, vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                RiftNavIcon(idx = idx, tint = tint, size = 20.dp)
-                                Text(
-                                    text = label,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = tint,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                phoneNavItems.forEach { (label, _, idx) ->
+                                    val active = tab == idx || (idx == 2 && tab == 5)
+                                    val tint by animateColorAsState(
+                                        targetValue = if (active) p.navActiveInk else p.muted,
+                                        animationSpec = tween(if (reducedRoot) 0 else 150),
+                                        label = "nav_tint_$idx"
+                                    )
+                                    val bg by animateColorAsState(
+                                        targetValue = if (active) p.navActiveBg else Color.Transparent,
+                                        animationSpec = tween(if (reducedRoot) 0 else 150),
+                                        label = "nav_bg_$idx"
+                                    )
+                                    val borderColor by animateColorAsState(
+                                        targetValue = if (active) p.navActiveBorder else Color.Transparent,
+                                        animationSpec = tween(if (reducedRoot) 0 else 150),
+                                        label = "nav_border_$idx"
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(RiftRadius.Pill))
+                                            .background(bg)
+                                            .border(1.dp, borderColor, RoundedCornerShape(RiftRadius.Pill))
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = {
+                                                    if (tab != idx) {
+                                                        dockHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        tab = idx
+                                                    }
+                                                }
+                                            )
+                                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                                    ) {
+                                        RiftNavIcon(idx = idx, tint = tint, size = 19.dp)
+                                        Text(
+                                            text = label,
+                                            fontSize = 10.sp,
+                                            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                                            color = tint,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

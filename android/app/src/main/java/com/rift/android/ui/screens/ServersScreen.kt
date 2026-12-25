@@ -117,11 +117,12 @@ internal fun ServersScreen(
         ) {
             if (locals.isNotEmpty()) {
                 item(key = "locals-header") {
-                    Text(
+                    CipherRevealText(
                         text = "Локальные (${locals.size})",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = p.muted,
+                        durationMs = 340L,
                         modifier = Modifier.padding(top = 4.dp, start = 4.dp)
                     )
                 }
@@ -246,15 +247,15 @@ internal fun ServersScreen(
             }
         }
 
-        // Thumb-friendly centered floating bottom bar: [ ⚡ Пинг | + Добавить ]
+        // Unified floating bottom capsule matching LogsScreen: [ ⚡ Пинг | + Добавить ]
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 12.dp),
-            shape = RoundedCornerShape(RiftRadius.Card),
+            shape = RoundedCornerShape(RiftRadius.Pill),
             color = p.card,
             border = BorderStroke(1.dp, p.lineStrong),
-            shadowElevation = 8.dp
+            shadowElevation = 10.dp
         ) {
             Row(
                 modifier = Modifier.padding(4.dp),
@@ -267,11 +268,11 @@ internal fun ServersScreen(
                             scope.launch { state.profiles.forEach { launch { repository.pingProfile(it) } } }
                         }
                     },
-                    shape = RoundedCornerShape(RiftRadius.Control),
+                    shape = RoundedCornerShape(RiftRadius.Pill),
                     color = Color.Transparent
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -282,12 +283,12 @@ internal fun ServersScreen(
                 Box(Modifier.width(1.dp).height(20.dp).background(p.lineSubtle))
                 Surface(
                     onClick = { showAddModal = true },
-                    shape = RoundedCornerShape(RiftRadius.Control),
+                    shape = RoundedCornerShape(RiftRadius.Pill),
                     color = p.controlBg,
                     border = BorderStroke(1.dp, p.controlBg)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -470,13 +471,13 @@ private fun ServerRow(
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(RiftRadius.Small))
+                    .size(36.dp)
+                    .clip(CircleShape)
                     .background(p.input)
                     .border(
                         1.dp,
-                        if (selected) p.accent.copy(alpha = 0.35f) else p.line,
-                        RoundedCornerShape(RiftRadius.Small)
+                        if (selected) p.accent.copy(alpha = 0.45f) else p.line,
+                        CircleShape
                     ),
                 contentAlignment = Alignment.Center
             ) {

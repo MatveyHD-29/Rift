@@ -88,14 +88,14 @@ val RpWarnDark = Color(0xFFE5A93C)        // --warn (dark)
 val RpErr = Color(0xFFDC2626)             // --error (light)
 val RpErrDark = Color(0xFFE5484D)         // --error (dark)
 
-// Nested Rift radius scale synced 1:1 with styles.css
+// Big-radius & capsule Rift scale
 object RiftRadius {
-    val Panel = 16.dp   // --radius-panel
-    val Card = 12.dp    // --radius-card
-    val Control = 8.dp  // --radius-control
-    val Small = 6.dp    // --radius-sm
-    val Xs = 4.dp       // --radius-xs
-    val Pill = 999.dp   // --radius-pill
+    val Panel = 24.dp   // --radius-panel
+    val Card = 18.dp    // --radius-card
+    val Control = 14.dp // --radius-control (inputs/fields)
+    val Small = 10.dp   // --radius-sm
+    val Xs = 8.dp       // --radius-xs
+    val Pill = 999.dp   // --radius-pill (capsules, buttons, nav dock)
 }
 
 data class RpPalette(
@@ -208,15 +208,15 @@ fun RiftSegmentedControl(
     val haptic = LocalHapticFeedback.current
 
     Surface(
-        modifier = modifier.height(42.dp),
-        shape = RoundedCornerShape(RiftRadius.Control),
-        color = p.panel,
+        modifier = modifier.height(44.dp),
+        shape = RoundedCornerShape(RiftRadius.Pill),
+        color = p.input,
         border = BorderStroke(1.dp, p.line)
     ) {
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .padding(3.dp)
+                .padding(4.dp)
         ) {
             val count = options.size.coerceAtLeast(1)
             val segWidth = maxWidth / count
@@ -225,14 +225,14 @@ fun RiftSegmentedControl(
                 animationSpec = tween(if (reducedMotion) 0 else 180),
                 label = "rift_seg_offset"
             )
-            val itemShape = RoundedCornerShape(RiftRadius.Small)
+            val itemShape = RoundedCornerShape(RiftRadius.Pill)
             Box(
                 modifier = Modifier
                     .offset(x = indicatorOffset)
                     .width(segWidth)
                     .fillMaxHeight()
                     .clip(itemShape)
-                    .background(p.card)
+                    .background(p.elevated)
                     .border(1.dp, p.lineStrong, itemShape)
             )
             Row(Modifier.fillMaxSize()) {
