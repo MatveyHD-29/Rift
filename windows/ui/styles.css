@@ -186,23 +186,40 @@ button, input, select, textarea { font: inherit; color: inherit; }
   overflow: hidden;
 }
 
-/* ================= LEFT SIDEBAR (VERTICAL FLOATING CAPSULE) ================= */
+/* ================= LEFT SIDEBAR (COMPACT CAPSULE + SEPARATE THEME CAPSULE) ================= */
 .sidebar-left {
   position: relative;
   z-index: 2;
+  background: transparent;
+  border: none;
+  padding: 16px 0 16px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 80px;
+  height: 100%;
+  overflow: visible;
+}
+
+.sidebar-capsule {
+  width: 60px;
+  padding: 14px 8px;
+  border-radius: 30px;
   background: var(--surface-card);
   border: 1px solid var(--line-control);
-  border-radius: 32px;
-  margin: 16px 0 16px 16px;
-  padding: 16px 10px 64px;
+  box-shadow: var(--shadow-capsule);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 14px;
-  width: 64px;
-  height: calc(100% - 32px);
-  box-shadow: var(--shadow-capsule);
-  overflow: hidden;
+}
+
+.sidebar-theme-dock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .brand {
@@ -239,18 +256,16 @@ button, input, select, textarea { font: inherit; color: inherit; }
   display: contents;
 }
 .theme-toggle {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 40px;
-  height: 40px;
+  position: static;
+  transform: none;
+  width: 52px;
+  height: 52px;
   padding: 0;
   border-radius: var(--radius-pill);
   border: 1px solid var(--line-control);
-  background: var(--surface-elevated);
+  background: var(--surface-card);
   color: var(--ink-secondary);
-  box-shadow: var(--shadow-control);
+  box-shadow: var(--shadow-capsule);
   flex-shrink: 0;
   transition: background-color 140ms var(--ease-ui), color 140ms var(--ease-ui), border-color 140ms var(--ease-ui), transform 140ms var(--ease-ui);
 }
@@ -260,7 +275,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border-color: var(--line-control-hover);
 }
 .theme-toggle:active:not(:disabled) {
-  transform: translateX(-50%) scale(0.95);
+  transform: scale(0.95);
 }
 
 /* Status Card (compact circular power knob on rail) */
@@ -518,7 +533,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: transparent;
-  color: var(--ink-muted);
+  color: var(--ink-secondary);
   font-size: 14px;
   font-weight: 400;
   cursor: pointer;

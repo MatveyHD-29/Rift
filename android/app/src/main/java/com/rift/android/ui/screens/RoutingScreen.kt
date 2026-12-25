@@ -127,7 +127,7 @@ internal fun RoutingScreen(
                             border = BorderStroke(1.dp, p.line)
                         ) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("Весь остальной трафик", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = p.ink)
+                                CipherRevealText("Весь остальной трафик", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = p.ink, durationMs = 240L)
                                 RiftSegmentedControl(
                                     p = p,
                                     options = listOf("PROXY" to "Через VPN", "DIRECT" to "Напрямую"),
@@ -146,7 +146,7 @@ internal fun RoutingScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Пресеты", fontSize = 12.sp, color = p.muted)
+                            CipherRevealText("Пресеты", fontSize = 12.sp, color = p.muted, durationMs = 220L)
                             listOf("ru" to "+ RU", "ai" to "+ AI", "ads" to "+ Реклама").forEach { (key, label) ->
                                 Surface(
                                     onClick = {
@@ -157,7 +157,7 @@ internal fun RoutingScreen(
                                     color = p.card,
                                     border = BorderStroke(1.dp, p.line)
                                 ) {
-                                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
+                                    CipherRevealText(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink, durationMs = 220L, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
                                 }
                             }
                         }
@@ -228,10 +228,18 @@ internal fun RoutingScreen(
                                 if (isOpen) {
                                     HorizontalDivider(Modifier.padding(vertical = 8.dp), color = p.line)
                                     if (g.rules.isEmpty()) {
-                                        Text("В группе пока нет правил", fontSize = 12.sp, color = p.muted)
+                                        CipherRevealText("В группе пока нет правил", fontSize = 12.sp, color = p.muted, durationMs = 200L)
                                     } else {
-                                        g.rules.forEach { r ->
-                                            Text("${r.kind}, ${r.value}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = p.ink, modifier = Modifier.padding(vertical = 2.dp))
+                                        g.rules.forEachIndexed { rIdx, r ->
+                                            CipherRevealText(
+                                                text = "${r.kind}, ${r.value}",
+                                                fontSize = 12.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = p.ink,
+                                                durationMs = 200L,
+                                                delayMs = (rIdx.coerceAtMost(10) * 16L),
+                                                modifier = Modifier.padding(vertical = 2.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -252,11 +260,12 @@ internal fun RoutingScreen(
                                     CipherRevealText("Весь остальной трафик", color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, durationMs = 400L)
                                 }
                                 Surface(shape = RoundedCornerShape(RiftRadius.Pill), color = p.panel, border = BorderStroke(1.dp, p.line)) {
-                                    Text(
-                                        if (defPol == "PROXY") "VPN · PROXY" else "Напрямую",
+                                    CipherRevealText(
+                                        text = if (defPol == "PROXY") "VPN · PROXY" else "Напрямую",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = p.ink,
+                                        durationMs = 220L,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
@@ -501,13 +510,18 @@ private fun AppsRoutingSection(
                             }
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(app.label, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                if (checked) (if (state.appFilterMode == "only") "Через VPN" else "Напрямую · DIRECT") else app.pkg,
+                            CipherRevealText(
+                                text = app.label,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = p.ink,
+                                durationMs = 200L
+                            )
+                            CipherRevealText(
+                                text = if (checked) (if (state.appFilterMode == "only") "Через VPN" else "Напрямую · DIRECT") else app.pkg,
                                 fontSize = 11.sp,
                                 color = if (checked) p.accent else p.muted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                durationMs = 200L
                             )
                         }
                         Switch(checked = checked, onCheckedChange = { toggle() })

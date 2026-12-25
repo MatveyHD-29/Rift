@@ -1183,15 +1183,21 @@ fun RealWorldGlobe(
                         if (activePing.isNotBlank()) append(" · ").append(activePing)
                     }
                 }
-                if (pillBase.isNotBlank()) {
-                    val display = if (engine.revealScrambleProgress < 1f) {
+                val showActivePill = engine.phase == GlobePhase.REVEAL || engine.phase == GlobePhase.IDLE || engine.phase == GlobePhase.DISC_FLY || engine.phase == GlobePhase.CONN_GLITCH
+                if (pillBase.isNotBlank() && showActivePill) {
+                    val display = if (engine.phase == GlobePhase.REVEAL && engine.revealScrambleProgress < 1f) {
                         scrambleDisplayText(pillBase, engine.revealScrambleProgress, engine.glitchStepSeed + 7)
                     } else {
                         pillBase
                     }
+                    val pillAlpha = if (engine.phase == GlobePhase.REVEAL) {
+                        (activeHl * (0.25f + 0.75f * engine.revealScrambleProgress)).coerceIn(0f, 1f)
+                    } else {
+                        activeHl
+                    }
                     activePillTextPaint.textSize = 12.sp.toPx()
-                    activePillTextPaint.alpha = (255 * activeHl).toInt()
-                    activePillBgPaint.alpha = (255 * activeHl).toInt()
+                    activePillTextPaint.alpha = (255 * pillAlpha).toInt()
+                    activePillBgPaint.alpha = (255 * pillAlpha).toInt()
                     val padH = 11.dp.toPx()
                     val bh = 25.dp.toPx()
                     val tw = activePillTextPaint.measureText(display)

@@ -411,14 +411,14 @@ fun RiftApp(
                     }
                 }
 
-                // Floating Capsule Bottom Navigation Bar
+                // Floating Capsule Bottom Navigation Bar (icon-only, matching Windows)
                 if (!isWide) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(p.page)
                             .navigationBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 24.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Surface(
@@ -432,10 +432,10 @@ fun RiftApp(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 6.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                phoneNavItems.forEach { (label, _, idx) ->
+                                phoneNavItems.forEach { (_, _, idx) ->
                                     val active = tab == idx || (idx == 2 && tab == 5)
                                     val tint by animateColorAsState(
                                         targetValue = if (active) p.navActiveInk else p.muted,
@@ -452,10 +452,10 @@ fun RiftApp(
                                         animationSpec = tween(if (reducedRoot) 0 else 150),
                                         label = "nav_border_$idx"
                                     )
-                                    Column(
+                                    Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(48.dp)
+                                            .height(46.dp)
                                             .clip(RoundedCornerShape(RiftRadius.Pill))
                                             .background(bg)
                                             .border(1.dp, borderColor, RoundedCornerShape(RiftRadius.Pill))
@@ -468,21 +468,10 @@ fun RiftApp(
                                                         tab = idx
                                                     }
                                                 }
-                                            )
-                                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                                            ),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        RiftNavIcon(idx = idx, tint = tint, size = 19.dp)
-                                        Text(
-                                            text = label,
-                                            fontSize = 10.sp,
-                                            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-                                            color = tint,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        RiftNavIcon(idx = idx, tint = tint, size = 21.dp)
                                     }
                                 }
                             }

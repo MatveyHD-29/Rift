@@ -14,10 +14,18 @@ object ProfileParser {
             val xray = parseXrayJsonArray(trimmed)
             if (xray.isNotEmpty()) return xray to 0
         }
+        if (trimmed.startsWith("{")) {
+            val fromObj = parseJsonObject(trimmed)
+            if (fromObj.isNotEmpty()) return fromObj to 0
+        }
         val text = maybeDecodeBase64(trimmed)
         if (text.trimStart().startsWith("[")) {
             val xray = parseXrayJsonArray(text.trim())
             if (xray.isNotEmpty()) return xray to 0
+        }
+        if (text.trimStart().startsWith("{")) {
+            val fromObj = parseJsonObject(text.trim())
+            if (fromObj.isNotEmpty()) return fromObj to 0
         }
         val profiles = mutableListOf<Profile>()
         var rejected = 0
@@ -28,6 +36,60 @@ object ProfileParser {
             if (parsed != null) profiles.add(parsed) else rejected++
         }
         return profiles to rejected
+    }
+
+    private val SINGBOX_PROXY_TYPES = setOf(
+        "vless", "vmess", "trojan", "shadowsocks", "hysteria", "hysteria2",
+        "tuic", "anytls", "wireguard", "socks", "http", "shadowtls"
+    )
+
+    private fun parseSingBoxOutbound(ob: JSONObject, fallbackName: String = ""): Profile? {
+        val type = ob.optString("type").trim().lowercase()
+        if (type !in SINGBOX_PROXY_TYPES) return null
+        val host = ob.optString("server").trim().trim('[', ']')
+        val port = ob.optInt("server_port", 0)
+        if (!isValidHost(host) || port !in 1..65535) return null
+        val tag = ob.optString("tag").trim()
+        val name = when {
+            fallbackName.isNotBlank() -> fallbackName
+            tag.isNotBlank() && !tag.equals("proxy", true) -> tag
+            else -> "$host:$port"
+        }
+        val clean = JSONObject(ob.toString())
+        clean.remove("tag")
+        return Profile(
+            name = name,
+            originalName = name,
+            type = type,
+            server = host,
+            serverPort = port,
+            outboundJson = clean.toString()
+        )
+    }
+
+    private fun parseJsonObject(raw: String): List<Profile> {
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
+        val remarks = obj.optString("remarks").trim()
+        val outbounds = obj.optJSONArray("outbounds")
+        if (outbounds != null) {
+            val out = mutableListOf<Profile>()
+            for (i in 0 until outbounds.length()) {
+                val ob = outbounds.optJSONObject(i) ?: continue
+                if (ob.has("type")) {
+                    parseSingBoxOutbound(ob, if (outbounds.length() == 1) remarks else "")?.let { out.add(it) }
+                } else if (ob.has("protocol")) {
+                    convertXrayOutbound(ob, remarks)?.let { out.add(it) }
+                }
+            }
+            return out
+        }
+        if (obj.has("type")) {
+            return listOfNotNull(parseSingBoxOutbound(obj, remarks))
+        }
+        if (obj.has("protocol")) {
+            return listOfNotNull(convertXrayOutbound(obj, remarks))
+        }
+        return emptyList()
     }
 
     private fun parseXrayJsonArray(raw: String): List<Profile> {
