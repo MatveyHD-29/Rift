@@ -281,7 +281,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 				excludeRoutes = append(excludeRoutes, cidr)
 			}
 		}
-		for _, cidr := range []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"} {
+		for _, cidr := range []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fe80::/10", "fc00::/7"} {
 			addExclude(cidr)
 		}
 		for _, p := range s.Profiles {
@@ -309,10 +309,8 @@ func compile(s state, port, apiPort int, secret string) compiled {
 				}
 			}
 		}
-		tunAddr := []string{"172.31.252.1/30"}
-		if dnsStrategy != "ipv4_only" {
-			tunAddr = append(tunAddr, "fdcb:672e:9ad1::1/126")
-		}
+		// Always bind IPv6 on TUN so native IPv6 is captured and cleanly dropped by ip_version: 6 -> reject in ipv4_only mode.
+		tunAddr := []string{"172.31.252.1/30", "fdcb:672e:9ad1::1/126"}
 		tun := object{
 			"type":                  "tun",
 			"tag":                   "tun-in",

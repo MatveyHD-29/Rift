@@ -24,6 +24,10 @@ const (
 )
 
 func openExternalURL(url string) {
+	url = strings.TrimSpace(url)
+	if !strings.HasPrefix(url, "https://") {
+		return
+	}
 	switch runtime.GOOS {
 	case "windows":
 		cmd := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url)
