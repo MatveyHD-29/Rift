@@ -61,7 +61,11 @@ func (app *application) getState(w http.ResponseWriter, _ *http.Request) {
 	view.Profiles = slices.Clone(view.Profiles)
 	for index := range view.Profiles {
 		p := &view.Profiles[index]
-		p.Outbound = object{"type": p.Outbound["type"], "server": p.Outbound["server"], "server_port": p.Outbound["server_port"]}
+		proj := object{"type": p.Outbound["type"], "server": p.Outbound["server"], "server_port": p.Outbound["server_port"]}
+		if tlsObj, ok := p.Outbound["tls"].(object); ok && tlsObj["insecure"] == true {
+			proj["insecure"] = true
+		}
+		p.Outbound = proj
 	}
 	view.Subscriptions = slices.Clone(view.Subscriptions)
 	for index := range view.Subscriptions {
@@ -313,7 +317,7 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 			respond(w, 400, object{"error": "Новых обновлений нет"})
 			return
 		}
-		if err := app.applyWindowsUpdate(r.Context(), info.DownloadURL); err != nil {
+		if err := app.applyWindowsUpdate(r.Context(), info.DownloadURL, info.SHA256URL); err != nil {
 			respond(w, 400, object{"error": err.Error()})
 			return
 		}

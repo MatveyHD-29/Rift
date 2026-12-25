@@ -446,13 +446,14 @@ private fun ServerRow(
         if (c.isNotBlank()) add(c)
         if (!geo?.city.isNullOrBlank() && geo!!.city != geo.country) add(geo.city)
     }.joinToString(", ")
-    val subtitleLine = if (locText.isNotBlank()) {
+    val baseSubtitle = if (locText.isNotBlank()) {
         "${profile.shortProto} · $locText"
     } else if (cleanTitle.equals(rawAddr, true) || cleanTitle.equals(profile.server, true)) {
         "${profile.shortProto} · Порт ${profile.serverPort}"
     } else {
         "${profile.shortProto} · $rawAddr"
     }
+    val subtitleLine = if (profile.isInsecureTls) "$baseSubtitle · ⚠ TLS" else baseSubtitle
 
     // Individual flat Rift server card (1:1 with user's screenshot: bare DE code | bold title + proto · loc | bordered ping pill | ✎ ×)
     Surface(

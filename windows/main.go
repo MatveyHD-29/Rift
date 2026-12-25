@@ -66,8 +66,19 @@ func main() {
 	recoverProxy := flag.Bool("recover-proxy", false, "restore Windows system proxy after an unexpected shutdown and exit")
 	minimized := flag.Bool("minimized", false, "start minimized to the system tray")
 	autoConnect := flag.Bool("auto-connect", false, "connect automatically after startup")
+	finishUpdatePID := flag.Int("finish-update-pid", 0, "internal: parent PID waiting for update replacement")
+	finishUpdateTarget := flag.String("finish-update-target", "", "internal: target executable path for self-update")
+	cleanupUpdate := flag.String("cleanup-update", "", "internal: remove staged update executable after relaunch")
 	flag.Parse()
 	explicitCore := *core != ""
+
+	if *finishUpdateTarget != "" && *finishUpdatePID > 0 {
+		_ = finishWindowsUpdate(*finishUpdatePID, *finishUpdateTarget)
+		return
+	}
+	if *cleanupUpdate != "" {
+		go cleanupStagedUpdate(*cleanupUpdate)
+	}
 
 	if *data == "" {
 		config, err := os.UserConfigDir()

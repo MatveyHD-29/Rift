@@ -25,6 +25,16 @@ import (
 )
 
 var escapeColor = regexp.MustCompile("\x1b\\[[0-9;]*m")
+var pingMsRe = regexp.MustCompile(`(?i)[=<]\s*(\d+)\s*(?:ms|мс)`)
+
+func parsePingOutputMs(text string) (int, bool) {
+	if m := pingMsRe.FindStringSubmatch(text); len(m) == 2 {
+		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+			return n, true
+		}
+	}
+	return 0, false
+}
 
 type engine struct {
 	cmd         *exec.Cmd
@@ -561,22 +571,8 @@ func icmpPingHost(ctx context.Context, host string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	text := string(out)
-	for _, token := range []string{"time=", "время=", "time<", "время<"} {
-		if idx := strings.Index(strings.ToLower(text), token); idx >= 0 {
-			rest := text[idx+len(token):]
-			var digits strings.Builder
-			for _, r := range rest {
-				if r >= '0' && r <= '9' {
-					digits.WriteRune(r)
-				} else {
-					break
-				}
-			}
-			if n, err := strconv.Atoi(digits.String()); err == nil && n > 0 {
-				return n, nil
-			}
-		}
+	if n, ok := parsePingOutputMs(string(out)); ok {
+		return n, nil
 	}
 	ms := int(time.Since(start).Milliseconds())
 	if ms < 1 {

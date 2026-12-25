@@ -21,6 +21,11 @@ data class Profile(
             "shadowsocks" -> "SS"
             else -> type.uppercase()
         }
+
+    val isInsecureTls: Boolean
+        get() = runCatching {
+            org.json.JSONObject(outboundJson).optJSONObject("tls")?.optBoolean("insecure", false) == true
+        }.getOrDefault(false)
 }
 
 data class Subscription(

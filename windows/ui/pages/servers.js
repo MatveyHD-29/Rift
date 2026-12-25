@@ -719,11 +719,15 @@ function renderRightSidebar(targetEl) {
       e.stopPropagation();
       confirmAction("Удалить сервер?", p.name, {action: "remove-profile", id: p.id});
     });
+    const insecureSuffix = p.outbound?.insecure ? " · ⚠ TLS" : "";
     const metaNode = fromSub
       ? children(element("span", undefined, "server-type sub-meta"),
           element("span", type, "sub-proto-badge"),
-          element("span", locText, "sub-loc-text"))
-      : element("span", `${type} · ${locText}`, "server-type");
+          element("span", locText + insecureSuffix, "sub-loc-text"))
+      : element("span", `${type} · ${locText}${insecureSuffix}`, "server-type");
+    if (p.outbound?.insecure) {
+      metaNode.title = "Внимание: отключена проверка TLS-сертификата (insecure: true)";
+    }
     const item = children(
       element("button", undefined, "server-item" + (isSel ? " selected" : "") + (fromSub ? " from-sub" : "")),
       element("span", flag, "server-flag"),

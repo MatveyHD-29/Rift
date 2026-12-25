@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -38,6 +41,7 @@ type updateInfo struct {
 	Available      bool   `json:"available"`
 	ReleaseURL     string `json:"releaseUrl,omitempty"`
 	DownloadURL    string `json:"downloadUrl,omitempty"`
+	SHA256URL      string `json:"sha256Url,omitempty"`
 	Notes          string `json:"notes,omitempty"`
 }
 
@@ -106,20 +110,88 @@ func checkForUpdate(ctx context.Context) (updateInfo, error) {
 	for _, asset := range release.Assets {
 		if strings.EqualFold(asset.Name, "Rift.exe") {
 			info.DownloadURL = asset.BrowserDownloadURL
-			break
+		} else if strings.EqualFold(asset.Name, "SHA256SUMS.txt") {
+			info.SHA256URL = asset.BrowserDownloadURL
 		}
 	}
 	info.Available = compareSemver(appVersion, latest) < 0 && info.DownloadURL != ""
 	return info, nil
 }
 
-func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL string) error {
+func isAllowedUpdateURL(raw string) bool {
+	return strings.HasPrefix(raw, "https://github.com/"+githubRepo+"/releases/download/") ||
+		strings.HasPrefix(raw, "https://objects.githubusercontent.com/")
+}
+
+func parseSHA256Sums(content, filename string) (string, bool) {
+	scanner := bufio.NewScanner(strings.NewReader(content))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		digest := strings.ToLower(fields[0])
+		if len(digest) != 64 {
+			continue
+		}
+		if _, err := hex.DecodeString(digest); err != nil {
+			continue
+		}
+		name := strings.TrimPrefix(fields[1], "*")
+		if strings.EqualFold(filepath.Base(name), filepath.Base(filename)) {
+			return digest, true
+		}
+	}
+	return "", false
+}
+
+func verifyUpdateFile(path, expectedHex string, minSize int64) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() < minSize {
+		return fmt.Errorf("файл обновления повреждён или не скачан полностью")
+	}
+	var magic [2]byte
+	if _, err := io.ReadFull(f, magic[:]); err != nil || magic[0] != 'M' || magic[1] != 'Z' {
+		return fmt.Errorf("файл обновления не является исполняемым файлом Windows (PE)")
+	}
+	if expectedHex == "" {
+		return nil
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	actual := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(actual, strings.TrimSpace(expectedHex)) {
+		return fmt.Errorf("контрольная сумма SHA-256 не совпадает (ожидалось %s, получено %s)", expectedHex[:12], actual[:12])
+	}
+	return nil
+}
+
+func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL, sha256URL string) error {
 	if runtime.GOOS != "windows" {
 		return fmt.Errorf("автообновление поддерживается только на Windows")
 	}
-	if !strings.HasPrefix(downloadURL, "https://github.com/"+githubRepo+"/releases/download/") &&
-		!strings.HasPrefix(downloadURL, "https://objects.githubusercontent.com/") {
+	if !isAllowedUpdateURL(downloadURL) {
 		return fmt.Errorf("недопустимый источник обновления")
+	}
+	if sha256URL != "" && !isAllowedUpdateURL(sha256URL) {
+		return fmt.Errorf("недопустимый источник контрольной суммы")
 	}
 	exePath, err := os.Executable()
 	if err != nil {
@@ -130,11 +202,6 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL stri
 
 	reqCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, downloadURL, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", "Rift/"+appVersion)
 	updateClient := &http.Client{
 		Timeout: 90 * time.Second,
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
@@ -147,6 +214,37 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL stri
 			return nil
 		},
 	}
+
+	// Integrity check against corruption/truncation when SHA256SUMS.txt is published in the release.
+	// Note: an unsigned SHA256SUMS.txt from the same release verifies file integrity, not release authenticity.
+	expectedSHA256 := ""
+	if sha256URL != "" {
+		sumReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, sha256URL, nil)
+		if err != nil {
+			return err
+		}
+		sumReq.Header.Set("User-Agent", "Rift/"+appVersion)
+		sumResp, err := updateClient.Do(sumReq)
+		if err != nil {
+			return fmt.Errorf("ошибка загрузки SHA256SUMS.txt: %w", err)
+		}
+		sumBody, readErr := io.ReadAll(io.LimitReader(sumResp.Body, 64*1024))
+		_ = sumResp.Body.Close()
+		if readErr != nil || sumResp.StatusCode < 200 || sumResp.StatusCode >= 300 {
+			return fmt.Errorf("не удалось прочитать SHA256SUMS.txt (HTTP %d)", sumResp.StatusCode)
+		}
+		digest, ok := parseSHA256Sums(string(sumBody), "Rift.exe")
+		if !ok {
+			return fmt.Errorf("в SHA256SUMS.txt не найдена контрольная сумма для Rift.exe")
+		}
+		expectedSHA256 = digest
+	}
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, downloadURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "Rift/"+appVersion)
 	resp, err := updateClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("ошибка скачивания обновления: %w", err)
@@ -159,11 +257,15 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL stri
 	if err != nil {
 		return fmt.Errorf("нет прав на запись рядом с Rift.exe: %w", err)
 	}
-	written, copyErr := io.Copy(out, io.LimitReader(resp.Body, 64<<20))
+	_, copyErr := io.Copy(out, io.LimitReader(resp.Body, 64<<20))
 	closeErr := out.Close()
-	if copyErr != nil || closeErr != nil || written < 1024*1024 {
+	if copyErr != nil || closeErr != nil {
 		_ = os.Remove(stagedPath)
 		return fmt.Errorf("файл обновления повреждён или не скачан полностью")
+	}
+	if err := verifyUpdateFile(stagedPath, expectedSHA256, 1024*1024); err != nil {
+		_ = os.Remove(stagedPath)
+		return err
 	}
 
 	// Stop VPN core cleanly so system proxy is restored before replacing exe
@@ -175,27 +277,14 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL stri
 	app.mu.Unlock()
 	_ = recoverSystemProxy(app.dir)
 
-	// Spawn a tiny detached updater batch script that waits for Rift.exe to exit, swaps, and relaunches
-	batPath := filepath.Join(os.TempDir(), "rift-updater.bat")
-	pid := os.Getpid()
-	script := fmt.Sprintf("@echo off\r\n"+
-		":wait\r\n"+
-		"tasklist /FI \"PID eq %d\" 2>NUL | find \"%d\" >NUL\r\n"+
-		"if not errorlevel 1 (\r\n"+
-		"  timeout /t 1 /nobreak >NUL\r\n"+
-		"  goto wait\r\n"+
-		")\r\n"+
-		"timeout /t 1 /nobreak >NUL\r\n"+
-		"move /Y \"%s\" \"%s\" >NUL\r\n"+
-		"start \"\" \"%s\"\r\n"+
-		"del \"%%~f0\"\r\n",
-		pid, pid, stagedPath, exePath, exePath)
-	if err := os.WriteFile(batPath, []byte(script), 0600); err != nil {
-		return err
-	}
-	cmd := exec.Command("cmd.exe", "/C", batPath)
+	// Launch staged binary directly via CreateProcessW (no .bat, no cmd.exe, no shell quoting)
+	cmd := exec.Command(stagedPath,
+		"-finish-update-pid", strconv.Itoa(os.Getpid()),
+		"-finish-update-target", exePath,
+	)
 	prepareCore(cmd)
 	if err := cmd.Start(); err != nil {
+		_ = os.Remove(stagedPath)
 		return err
 	}
 	_ = cmd.Process.Release()
@@ -210,4 +299,68 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL stri
 		}
 	})
 	return nil
+}
+
+func finishWindowsUpdate(parentPID int, targetExe string) error {
+	selfPath, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	absSelf, _ := filepath.Abs(selfPath)
+	absTarget, _ := filepath.Abs(targetExe)
+	if absSelf == "" || absTarget == "" || strings.EqualFold(absSelf, absTarget) {
+		return fmt.Errorf("некорректный путь обновления")
+	}
+	// Trust boundary: only replace a sibling executable in the same directory
+	if !strings.EqualFold(filepath.Dir(absSelf), filepath.Dir(absTarget)) {
+		return fmt.Errorf("целевой файл обновления должен находиться в той же папке")
+	}
+	raw, err := os.ReadFile(absSelf)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		if err := os.WriteFile(absTarget, raw, 0755); err == nil {
+			lastErr = nil
+			break
+		} else {
+			lastErr = err
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if lastErr != nil {
+		return lastErr
+	}
+	relaunch := exec.Command(absTarget, "-cleanup-update", absSelf)
+	prepareCore(relaunch)
+	if err := relaunch.Start(); err != nil {
+		return err
+	}
+	_ = relaunch.Process.Release()
+	return nil
+}
+
+func cleanupStagedUpdate(stagedPath string) {
+	if stagedPath == "" {
+		return
+	}
+	selfPath, err := os.Executable()
+	if err != nil {
+		return
+	}
+	absSelf, _ := filepath.Abs(selfPath)
+	absStaged, _ := filepath.Abs(stagedPath)
+	// Trust boundary: only remove sibling Rift.update.exe
+	if !strings.EqualFold(filepath.Base(absStaged), "Rift.update.exe") ||
+		!strings.EqualFold(filepath.Dir(absSelf), filepath.Dir(absStaged)) {
+		return
+	}
+	for i := 0; i < 10; i++ {
+		if err := os.Remove(absStaged); err == nil || os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
 }
