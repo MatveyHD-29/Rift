@@ -449,8 +449,8 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 	defer runtime.UnlockOSThread()
 
 	// Fresh explicit AppUserModelID so Windows 11 taskbar uses the live Rift icon
-	// Set explicit AppUserModelID so Windows taskbar uses the fresh Rift icon cache entry.
-	if appID, err := syscall.UTF16PtrFromString("Rift.Client.V2"); err == nil {
+	// Set explicit AppUserModelID so Windows taskbar uses the fresh graphite Rift icon cache entry.
+	if appID, err := syscall.UTF16PtrFromString("Rift.Client.V3"); err == nil {
 		setCurrentProcessAppUserID.Call(uintptr(unsafe.Pointer(appID)))
 	}
 

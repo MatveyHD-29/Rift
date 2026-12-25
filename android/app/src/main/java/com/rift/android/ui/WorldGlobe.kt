@@ -299,7 +299,7 @@ private class RiftGlobeEngine {
                 idleNodesAlpha = 0f
             } else {
                 idleLon = if (hasHome) homeLon else 20.0
-                idleLat = if (hasHome) homeLat else 26.0
+                idleLat = if (hasHome) idleTiltLat(homeLat) else 22.0
                 camLon = idleLon
                 camLat = idleLat
                 camZoom = RiftGlobeConfig.IDLE_ZOOM
@@ -314,9 +314,9 @@ private class RiftGlobeEngine {
 
         if (homeJustArrived && !nextConnected && !userDraggedIdle && phase == GlobePhase.IDLE) {
             idleLon = homeLon
-            idleLat = homeLat
+            idleLat = idleTiltLat(homeLat)
             camLon = homeLon
-            camLat = homeLat
+            camLat = idleLat
             frameTick++
         }
 
