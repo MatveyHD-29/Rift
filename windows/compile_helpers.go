@@ -31,6 +31,7 @@ func tuneOutbound(outbound object, utlsFingerprint string, tlsFragment bool) {
 		delete(tls, "utls")
 		delete(tls, "fragment")
 		delete(tls, "fragment_fallback_delay")
+		delete(tls, "record_fragment")
 		return
 	}
 	if !contains([]string{"vless", "vmess", "trojan", "http", "anytls"}, kind) {
@@ -56,12 +57,11 @@ func tuneOutbound(outbound object, utlsFingerprint string, tlsFragment bool) {
 		}
 	}
 
-	// Optional TLS Fragment (never on Reality)
+	// Optional TLS Fragment (record_fragment avoids sing-box 1.14.9 Windows +500ms fallback_delay stall; never on Reality)
 	reality, _ := tls["reality"].(object)
 	isReality := reality != nil && reality["enabled"] == true
 	if tlsFragment && !isReality {
-		tls["fragment"] = true
-		tls["fragment_fallback_delay"] = "500ms"
+		tls["record_fragment"] = true
 	}
 }
 

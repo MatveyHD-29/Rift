@@ -293,7 +293,7 @@ func TestPhaseA_TenProtocolsFourCombinationsSingBoxCheck(t *testing.T) {
 								t.Errorf("fingerprint = %v, want %s", u["fingerprint"], combo.utls)
 							}
 						}
-						_, hasFrag := tlsObj["fragment"]
+						_, hasFrag := tlsObj["record_fragment"]
 						wantFrag := proto.expectFragment && combo.fragment
 						if hasFrag != wantFrag {
 							t.Errorf("hasFragment = %v, want %v (tls=%+v)", hasFrag, wantFrag, tlsObj)
@@ -369,8 +369,8 @@ func TestPhaseA_UTLSFourLevelHierarchyAndFpNonePersistence(t *testing.T) {
 	if _, hasUTLS := obNone["tls"].(object)["utls"]; hasUTLS {
 		t.Fatalf("Level 1 violated: fp=none was overridden by global setting: %+v", obNone["tls"])
 	}
-	if obNone["tls"].(object)["fragment"] != true {
-		t.Fatalf("expected tls.fragment=true on fp=none profile when tlsFragment=true")
+	if obNone["tls"].(object)["record_fragment"] != true {
+		t.Fatalf("expected tls.record_fragment=true on fp=none profile when tlsFragment=true")
 	}
 	// Original state profile must NOT be mutated by compile()
 	if pNone.Outbound["tls"].(object)["utls"].(object)["enabled"] != false {

@@ -97,11 +97,11 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		dnsStrategy = "ipv4_only"
 	}
 	useLocalDirectFallback := false
-	if s.Capture == "tun" && secret != "preview" {
+	if secret != "preview" {
 		useLocalDirectFallback = !probeDirectDNS("77.88.8.8:53", 400*time.Millisecond)
 	}
 	dnsServers := []object{
-		secureDirectDNSServer(s.Capture, useLocalDirectFallback, "dns-direct"),
+		secureDirectDNSServer(useLocalDirectFallback, "dns-direct"),
 	}
 	dnsRules := []object{}
 	if dnsStrategy == "ipv4_only" {
@@ -376,21 +376,21 @@ func defaultProbeDirectDNS(addr string, timeout time.Duration) bool {
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
-	// Minimal DNS query for "." NS to verify UDP/53 is not blackholed by ISP/firewall
+	// Minimal DNS A query for "ya.ru" with standard 512-byte RFC 1035 UDP buffer (avoids WSAEMSGSIZE on Windows)
 	query := []byte{
 		0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x02, 0x00, 0x01,
+		0x02, 'y', 'a', 0x02, 'r', 'u', 0x00, 0x00, 0x01, 0x00, 0x01,
 	}
 	if _, err := conn.Write(query); err != nil {
 		return false
 	}
-	buf := make([]byte, 64)
+	buf := make([]byte, 512)
 	n, err := conn.Read(buf)
 	return err == nil && n >= 12
 }
 
-func secureDirectDNSServer(capture string, useLocalFallback bool, tag string) object {
-	if capture != "tun" || useLocalFallback {
+func secureDirectDNSServer(useLocalFallback bool, tag string) object {
+	if useLocalFallback {
 		return object{"type": "local", "tag": tag}
 	}
 	return object{"type": "udp", "tag": tag, "server": "77.88.8.8", "server_port": 53}

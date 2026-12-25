@@ -802,11 +802,12 @@ class RiftVpnService : VpnService() {
                 sock.soTimeout = timeoutMs
                 val query = byteArrayOf(
                     0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                    0x00, 0x00, 0x02, 0x00, 0x01
+                    0x02, 'y'.code.toByte(), 'a'.code.toByte(), 0x02, 'r'.code.toByte(), 'u'.code.toByte(), 0x00,
+                    0x00, 0x01, 0x00, 0x01
                 )
                 val addr = java.net.InetAddress.getByName(host)
                 sock.send(java.net.DatagramPacket(query, query.size, addr, port))
-                val resp = ByteArray(64)
+                val resp = ByteArray(512)
                 val pkt = java.net.DatagramPacket(resp, resp.size)
                 sock.receive(pkt)
                 pkt.length >= 12

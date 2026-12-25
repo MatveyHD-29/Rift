@@ -348,6 +348,7 @@ object SingBoxCompiler {
                         tls.remove("utls")
                         tls.remove("fragment")
                         tls.remove("fragment_fallback_delay")
+                        tls.remove("record_fragment")
                     } else if (type in setOf("vless", "vmess", "trojan", "http", "anytls")) {
                         val existingUtls = tls.optJSONObject("utls")
                         if (existingUtls != null) {
@@ -362,8 +363,7 @@ object SingBoxCompiler {
                         }
                         val isReality = tls.optJSONObject("reality")?.optBoolean("enabled", false) == true
                         if (state.tlsFragment && !isReality) {
-                            tls.put("fragment", true)
-                            tls.put("fragment_fallback_delay", "500ms")
+                            tls.put("record_fragment", true)
                         }
                     }
                 }
