@@ -21,8 +21,8 @@ android {
         applicationId = "com.rift.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 10009
-        versionName = "1.0.0.9"
+        versionCode = 10010
+        versionName = "1.0.0.10"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

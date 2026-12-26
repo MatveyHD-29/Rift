@@ -337,7 +337,8 @@ object SingBoxCompiler {
         apiPort: Int,
         apiSecret: String,
         cacheDbPath: String,
-        useLocalDirectFallback: Boolean = false
+        useLocalDirectFallback: Boolean = false,
+        naiveLocalPorts: Map<String, Int> = emptyMap()
     ): Pair<String, Map<String, String>> {
         val routeLabels = mutableMapOf(
             "direct" to "Напрямую",
@@ -358,7 +359,20 @@ object SingBoxCompiler {
             val ob = runCatching { JSONObject(p.outboundJson) }.getOrNull() ?: continue
             ob.put("tag", tag)
             val type = ob.optString("type").lowercase()
-            if (type == "wireguard") {
+            if (type == "naive") {
+                val localPort = naiveLocalPorts[p.id] ?: continue
+                outbounds.put(
+                    JSONObject()
+                        .put("type", "socks")
+                        .put("tag", tag)
+                        .put("server", "127.0.0.1")
+                        .put("server_port", localPort)
+                        .put("version", "5")
+                        .put("tcp_keep_alive", "30s")
+                        .put("tcp_keep_alive_interval", "15s")
+                        .put("connect_timeout", "15s")
+                )
+            } else if (type == "wireguard") {
                 val peer = JSONObject()
                     .put("address", ob.optString("server"))
                     .put("port", ob.optInt("server_port"))

@@ -60,6 +60,7 @@ class AppRepository(private val context: Context) {
     private var probeClash: ClashApiClient? = null
     private var probeGen: Long = -1L
     private var probeIdleFuture: ScheduledFuture<*>? = null
+    private val probeNaiveSidecar = NaiveSidecar("probe")
     private val stateFile = File(context.filesDir, "state.json")
     private val _state = MutableStateFlow(load())
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -244,6 +245,7 @@ class AppRepository(private val context: Context) {
             probeProcess = null
             probeClash = null
             probeGen = -1L
+            probeNaiveSidecar.stopAll()
         }
     }
 
@@ -271,8 +273,12 @@ class AppRepository(private val context: Context) {
             val apiPort = runCatching { ServerSocket(0).use { it.localPort } }.getOrNull() ?: return null
             val apiSecret = UUID.randomUUID().toString().replace("-", "")
             val probeState = _state.value.copy(routing = RoutingState())
+            val naiveLocalPorts = probeNaiveSidecar.startForProfiles(context, probeState.profiles)
             val (configJson, _) = SingBoxCompiler.compileSingBoxConfig(
-                probeState, proxyPort, apiPort, apiSecret, cacheDbPath = "", useLocalDirectFallback = true
+                probeState, proxyPort, apiPort, apiSecret,
+                cacheDbPath = "",
+                useLocalDirectFallback = true,
+                naiveLocalPorts = naiveLocalPorts
             )
             val cfgFile = File(context.filesDir, "sing-box-probe.json")
             cfgFile.writeText(configJson)
@@ -299,6 +305,7 @@ class AppRepository(private val context: Context) {
             }
             if (!ready) {
                 runCatching { proc.destroyForcibly() }
+                probeNaiveSidecar.stopAll()
                 return null
             }
             probeProcess = proc

@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.rift.android.MainActivity
 import com.rift.android.data.AppRepository
+import com.rift.android.data.NaiveSidecar
 import com.rift.android.data.SingBoxCompiler
 import com.rift.android.data.RecordedDomainGroup
 import com.rift.android.data.RecordedHost
@@ -141,6 +142,7 @@ class RiftVpnService : VpnService() {
     private val startMutex = Mutex()
     private var tunInterface: ParcelFileDescriptor? = null
     private var coreProcess: Process? = null
+    private val naiveSidecar = NaiveSidecar("vpn")
     private var logJob: Job? = null
     private var pollJob: Job? = null
     private var trafficJob: Job? = null
@@ -282,8 +284,18 @@ class RiftVpnService : VpnService() {
                 listOf("", "-wal", "-shm").forEach { runCatching { File(cacheDbFile.absolutePath + it).delete() } }
                 val cacheDb = cacheDbFile.absolutePath
                 val directDnsOk = withContext(Dispatchers.IO) { probeUdpDnsReachable("77.88.8.8", 53, 400) }
+                val naiveLocalPorts = withContext(Dispatchers.IO) {
+                    naiveSidecar.startForProfiles(applicationContext, state.profiles) { line ->
+                        synchronized(logLines) {
+                            if (logLines.size >= 350) logLines.removeFirst()
+                            logLines.addLast(line)
+                        }
+                    }
+                }
                 val (configJson, compiledLabels) = SingBoxCompiler.compileSingBoxConfig(
-                    state, proxyPort, apiPort, apiSecret, cacheDb, useLocalDirectFallback = !directDnsOk
+                    state, proxyPort, apiPort, apiSecret, cacheDb,
+                    useLocalDirectFallback = !directDnsOk,
+                    naiveLocalPorts = naiveLocalPorts
                 )
                 routeLabels = compiledLabels
                 val configFile = File(filesDir, "sing-box-config.json")
@@ -745,6 +757,7 @@ class RiftVpnService : VpnService() {
                     }
                 }
             }
+            naiveSidecar.stopAll()
             runCatching { File(filesDir, "sing-box-config.json").delete() }
             runCatching { File(filesDir, "tproxy.yml").delete() }
         }
