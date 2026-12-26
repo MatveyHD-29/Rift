@@ -67,15 +67,40 @@ func (app *application) watchEngine(eng *engine) {
 }
 
 func (app *application) reloadIfRunning(ctx context.Context) error {
+	app.reloadMu.Lock()
+	defer app.reloadMu.Unlock()
+
+	app.mu.Lock()
 	if app.core == nil || !app.core.running() {
+		app.mu.Unlock()
 		return nil
 	}
-	oldRecorder := app.core.recorder
-	app.core.stop()
+	oldCore := app.core
+	oldRecorder := oldCore.recorder
+	snap := app.state
+	if len(app.state.Profiles) > 0 {
+		snap.Profiles = make([]profile, len(app.state.Profiles))
+		for i, p := range app.state.Profiles {
+			p.Outbound = clone(p.Outbound)
+			snap.Profiles[i] = p
+		}
+	}
+	if len(app.state.Routing.Groups) > 0 {
+		snap.Routing.Groups = make([]ruleGroup, len(app.state.Routing.Groups))
+		for i, g := range app.state.Routing.Groups {
+			g.Rules = slices.Clone(g.Rules)
+			snap.Routing.Groups[i] = g
+		}
+	}
 	app.core = nil
-	e, err := app.startEngine(ctx, app.state)
+	app.mu.Unlock()
+
+	oldCore.stop()
+	e, err := app.startEngine(ctx, snap)
 	if err != nil {
+		app.mu.Lock()
 		app.setConnStatus("error", err.Error())
+		app.mu.Unlock()
 		return err
 	}
 	if oldRecorder != nil {
@@ -84,8 +109,10 @@ func (app *application) reloadIfRunning(ctx context.Context) error {
 			e.setDomainRecording(true)
 		}
 	}
+	app.mu.Lock()
 	app.core, app.proxyPort = e, e.port
 	app.setConnStatus("connected", "")
+	app.mu.Unlock()
 	app.watchEngine(e)
 	return nil
 }

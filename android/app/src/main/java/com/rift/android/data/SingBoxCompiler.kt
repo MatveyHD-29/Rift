@@ -478,9 +478,7 @@ object SingBoxCompiler {
         }
 
         var finalOutbound = if (activeNodeTag.isNotEmpty()) "proxy" else "direct"
-        val directDomains = mutableListOf<String>()
-        val directSuffixes = mutableListOf<String>()
-        val directKeywords = mutableListOf<String>()
+        val dnsUserRules = mutableListOf<JSONObject>()
 
         if (state.mode == "rules") {
             if (state.routing.defaultPolicy.equals("DIRECT", ignoreCase = true)) {
@@ -498,11 +496,32 @@ object SingBoxCompiler {
                 for (entry in g.rules) {
                     val obj = buildSingBoxRule(entry, target, ruleSets) ?: continue
                     rawRules.add(obj)
-                    if (target == "direct") {
+                    if (useRemoteDns && target != "reject") {
+                        val dnsSrv = if (target == "direct") "dns-direct" else "dns-remote"
                         when (entry.kind.uppercase()) {
-                            "DOMAIN" -> directDomains.add(entry.value)
-                            "DOMAIN-SUFFIX" -> directSuffixes.add(entry.value.removePrefix("."))
-                            "DOMAIN-KEYWORD" -> directKeywords.add(entry.value)
+                            "DOMAIN" -> dnsUserRules.add(
+                                JSONObject().put("domain", JSONArray().put(entry.value))
+                                    .put("action", "route").put("server", dnsSrv)
+                            )
+                            "DOMAIN-SUFFIX" -> dnsUserRules.add(
+                                JSONObject().put("domain_suffix", JSONArray().put(entry.value.removePrefix(".")))
+                                    .put("action", "route").put("server", dnsSrv)
+                            )
+                            "DOMAIN-KEYWORD" -> dnsUserRules.add(
+                                JSONObject().put("domain_keyword", JSONArray().put(entry.value))
+                                    .put("action", "route").put("server", dnsSrv)
+                            )
+                            "GEOSITE" -> {
+                                val rs = obj.optJSONArray("rule_set")
+                                if (rs != null && rs.length() > 0) {
+                                    val copy = JSONArray()
+                                    for (i in 0 until rs.length()) copy.put(rs.getString(i))
+                                    dnsUserRules.add(
+                                        JSONObject().put("rule_set", copy)
+                                            .put("action", "route").put("server", dnsSrv)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -516,12 +535,10 @@ object SingBoxCompiler {
                 .put("action", "predefined")
                 .put("rcode", "NOERROR")
         )
-        if (useRemoteDns && (directDomains.isNotEmpty() || directSuffixes.isNotEmpty() || directKeywords.isNotEmpty())) {
-            val dr = JSONObject().put("action", "route").put("server", "dns-direct")
-            if (directDomains.isNotEmpty()) dr.put("domain", JSONArray(directDomains))
-            if (directSuffixes.isNotEmpty()) dr.put("domain_suffix", JSONArray(directSuffixes))
-            if (directKeywords.isNotEmpty()) dr.put("domain_keyword", JSONArray(directKeywords))
-            dnsRules.put(dr)
+        if (useRemoteDns && dnsUserRules.isNotEmpty()) {
+            for (dr in compactDnsRules(dnsUserRules)) {
+                dnsRules.put(dr)
+            }
         }
         val dnsFinal = when {
             !useRemoteDns -> "dns-direct"
@@ -649,6 +666,41 @@ object SingBoxCompiler {
             if (k == "action" || k == "outbound") continue
             if (k !in mergeFields) return null
             if (o.optJSONArray(k) == null) return null
+            if (found != null) return null
+            found = k
+        }
+        return found
+    }
+
+    private fun compactDnsRules(rules: List<JSONObject>): List<JSONObject> {
+        val out = mutableListOf<JSONObject>()
+        for (r in rules) {
+            val f = singleMergeDnsField(r)
+            if (f != null && out.isNotEmpty()) {
+                val prev = out.last()
+                if (prev.optString("action") == r.optString("action") &&
+                    prev.optString("server") == r.optString("server") &&
+                    singleMergeDnsField(prev) == f
+                ) {
+                    val prevArr = prev.getJSONArray(f)
+                    val curArr = r.getJSONArray(f)
+                    for (i in 0 until curArr.length()) prevArr.put(curArr.get(i))
+                    continue
+                }
+            }
+            out.add(r)
+        }
+        return out
+    }
+
+    private fun singleMergeDnsField(r: JSONObject): String? {
+        val allowed = setOf("domain", "domain_suffix", "domain_keyword", "rule_set")
+        var found: String? = null
+        val keys = r.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (k == "action" || k == "server") continue
+            if (k !in allowed || r.optJSONArray(k) == null) return null
             if (found != null) return null
             found = k
         }

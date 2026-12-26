@@ -527,11 +527,15 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app.mu.Lock()
-	defer app.mu.Unlock()
 	output, err := app.apply(r, input)
+	app.mu.Unlock()
 	if err != nil {
 		respond(w, 400, object{"error": err.Error()})
 		return
+	}
+	if needsReload, _ := output["_reload"].(bool); needsReload {
+		delete(output, "_reload")
+		output["reloaded"] = app.reloadIfRunning(r.Context()) == nil
 	}
 	respond(w, 200, output)
 }
@@ -565,7 +569,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if err := app.save(); err != nil {
 			return nil, err
 		}
-		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
+		return object{"_reload": true}, nil
 	case "save-rule-group":
 		if input.RuleGroup == nil {
 			return nil, fmt.Errorf("укажите параметры группы правил")
@@ -583,7 +587,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if err := app.save(); err != nil {
 			return nil, err
 		}
-		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
+		return object{"_reload": true}, nil
 	case "toggle-rule-group":
 		if err := toggleRuleGroup(&app.state.Routing, input.Name, input.Enabled); err != nil {
 			return nil, err
@@ -591,7 +595,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if err := app.save(); err != nil {
 			return nil, err
 		}
-		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
+		return object{"_reload": true}, nil
 	case "delete-rule-group":
 		if err := deleteRuleGroup(&app.state.Routing, input.Name); err != nil {
 			return nil, err
@@ -599,7 +603,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if err := app.save(); err != nil {
 			return nil, err
 		}
-		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
+		return object{"_reload": true}, nil
 	case "apply-rule-preset":
 		g, err := applyRulePreset(&app.state.Routing, input.Value)
 		if err != nil {
@@ -608,7 +612,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if err := app.save(); err != nil {
 			return nil, err
 		}
-		return object{"group": g.Name, "reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
+		return object{"group": g.Name, "_reload": true}, nil
 	case "add-rules-to-group":
 		if input.RuleGroup == nil || strings.TrimSpace(input.RuleGroup.Name) == "" {
 			return nil, fmt.Errorf("укажите группу правил")
@@ -619,7 +623,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if err := app.save(); err != nil {
 			return nil, err
 		}
-		return object{"added": len(input.Entries), "reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
+		return object{"added": len(input.Entries), "_reload": true}, nil
 	case "open-browser":
 		if app.core == nil || !app.core.running() {
 			return nil, fmt.Errorf("Подключите Rift, чтобы открыть браузер через прокси")
@@ -641,7 +645,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if err := app.save(); err != nil {
 			return nil, err
 		}
-		out["reloaded"] = app.reloadIfRunning(r.Context()) == nil
+		out["_reload"] = true
 		return out, nil
 	case "mode":
 		if !contains([]string{"proxy", "rules"}, input.Value) {
@@ -651,7 +655,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if err := app.save(); err != nil {
 			return nil, err
 		}
-		out["reloaded"] = app.reloadIfRunning(r.Context()) == nil
+		out["_reload"] = true
 		return out, nil
 	case "window-size":
 		if input.Width >= 640 && input.Width <= 3840 && input.Height >= 480 && input.Height <= 2160 {
@@ -752,7 +756,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if err := app.save(); err != nil {
 			return nil, err
 		}
-		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
+		return object{"_reload": true}, nil
 	case "remove-profile":
 		if slices.ContainsFunc(app.state.Profiles, func(p profile) bool {
 			return p.Outbound["detour"] == "node-"+input.ID
@@ -852,7 +856,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if err := app.save(); err != nil {
 			return nil, err
 		}
-		return object{"reloaded": app.reloadIfRunning(r.Context()) == nil}, nil
+		return object{"_reload": true}, nil
 	default:
 		return nil, fmt.Errorf("неизвестное действие")
 	}

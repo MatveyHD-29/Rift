@@ -368,6 +368,47 @@ func compactRules(rules []object) []object {
 	return out
 }
 
+func compactDNSRules(rules []object) []object {
+	if len(rules) < 2 {
+		return rules
+	}
+	out := make([]object, 0, len(rules))
+	for _, r := range rules {
+		field := singleMergeableDNSField(r)
+		if field == "" || len(out) == 0 {
+			out = append(out, r)
+			continue
+		}
+		prev := out[len(out)-1]
+		if prev["action"] == r["action"] && prev["server"] == r["server"] && singleMergeableDNSField(prev) == field {
+			prev[field] = append(prev[field].([]string), r[field].([]string)...)
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func singleMergeableDNSField(r object) string {
+	found := ""
+	for k, v := range r {
+		if k == "action" || k == "server" {
+			continue
+		}
+		if !slices.Contains(mergeableRuleFields, k) {
+			return ""
+		}
+		if _, ok := v.([]string); !ok {
+			return ""
+		}
+		if found != "" {
+			return ""
+		}
+		found = k
+	}
+	return found
+}
+
 func singleMergeableField(r object) string {
 	found := ""
 	for k, v := range r {

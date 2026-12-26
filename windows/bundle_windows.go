@@ -44,7 +44,24 @@ func installBundle(dir string) (string, error) {
 			return "", err
 		}
 	}
+	cleanupOldRuntimes(dir, filepath.Base(runtimeDir))
 	return filepath.Join(runtimeDir, "sing-box.exe"), nil
+}
+
+func cleanupOldRuntimes(dir, keepName string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, "runtime-") && name != keepName {
+			_ = os.RemoveAll(filepath.Join(dir, name))
+		}
+	}
 }
 
 func unpackAsset(dir, name string, entry *zip.File) error {

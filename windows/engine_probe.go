@@ -44,9 +44,25 @@ func (app *application) stopProbeEngine() {
 	}
 }
 
+func cloneStateForProbe(src state) state {
+	cp := src
+	cp.Capture = "local"
+	cp.ActiveProfile = ""
+	cp.FallbackProfile = ""
+	cp.Routing = routingState{}
+	if len(src.Profiles) > 0 {
+		cp.Profiles = make([]profile, len(src.Profiles))
+		for i, p := range src.Profiles {
+			p.Outbound = clone(p.Outbound)
+			cp.Profiles[i] = p
+		}
+	}
+	return cp
+}
+
 func (app *application) ensureProbeEngine(ctx context.Context) (*engine, error) {
 	app.mu.Lock()
-	cfgState := app.state
+	probeState := cloneStateForProbe(app.state)
 	gen := app.stateGen
 	app.mu.Unlock()
 
@@ -67,11 +83,6 @@ func (app *application) ensureProbeEngine(ctx context.Context) (*engine, error) 
 		app.probeTimer.Stop()
 		app.probeTimer = nil
 	}
-	probeState := cfgState
-	probeState.Capture = "local"
-	probeState.ActiveProfile = ""
-	probeState.FallbackProfile = ""
-	probeState.Routing = routingState{}
 
 	probeEng, err := app.startProbeOnlyEngine(ctx, probeState)
 	if err != nil {

@@ -52,6 +52,7 @@ type application struct {
 	probeGen      uint64
 	probeTimer    *time.Timer
 	stateGen      uint64
+	reloadMu      sync.Mutex
 	updateMu      sync.Mutex
 	updateProg    updateProgress
 }
@@ -86,6 +87,7 @@ func main() {
 	if *cleanupUpdate != "" {
 		go cleanupStagedUpdate(*cleanupUpdate)
 	}
+	go cleanupOrphanUpdateArtifacts()
 
 	if *data == "" {
 		config, err := os.UserConfigDir()
@@ -135,6 +137,7 @@ func main() {
 	}
 	defer lock.Close()
 	cleanupOrphanCore(*data)
+	cleanupStaleTempDirs(*data)
 	loadGeoCache(*data)
 	if err := recoverSystemProxy(*data); err != nil {
 		log.Printf("не удалось восстановить параметры системного прокси: %v", err)

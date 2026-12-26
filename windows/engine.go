@@ -103,6 +103,22 @@ func cleanupOrphanCore(dir string) {
 	killOrphanCoreProcess(pid)
 }
 
+func cleanupStaleTempDirs(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, "core-") || strings.HasPrefix(name, "probe-") {
+			_ = os.RemoveAll(filepath.Join(dir, name))
+		}
+	}
+}
+
 func prependPathEnv(extraDirs []string) []string {
 	if len(extraDirs) == 0 {
 		return nil

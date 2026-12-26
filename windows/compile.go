@@ -120,7 +120,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 
 	var rules []object
 	setsMap := map[string]object{}
-	var directDomains, directSuffixes, directKeywords []string
+	var dnsUserRules []object
 
 	rules = append(rules, object{"action": "sniff"})
 	rules = append(rules, object{"protocol": "dns", "action": "hijack-dns"})
@@ -211,14 +211,22 @@ func compile(s state, port, apiPort int, secret string) compiled {
 				}
 				userRules = append(userRules, match)
 
-				if target == "direct" {
+				if selected != "" && target != "reject" {
+					dnsSrv := "dns-remote"
+					if target == "direct" {
+						dnsSrv = "dns-direct"
+					}
 					switch kind {
 					case "DOMAIN":
-						directDomains = append(directDomains, val)
+						dnsUserRules = append(dnsUserRules, object{"domain": []string{val}, "action": "route", "server": dnsSrv})
 					case "DOMAIN-SUFFIX":
-						directSuffixes = append(directSuffixes, strings.TrimPrefix(val, "."))
+						dnsUserRules = append(dnsUserRules, object{"domain_suffix": []string{strings.TrimPrefix(val, ".")}, "action": "route", "server": dnsSrv})
 					case "DOMAIN-KEYWORD":
-						directKeywords = append(directKeywords, val)
+						dnsUserRules = append(dnsUserRules, object{"domain_keyword": []string{val}, "action": "route", "server": dnsSrv})
+					case "GEOSITE":
+						if rs, ok := match["rule_set"].([]string); ok && len(rs) > 0 {
+							dnsUserRules = append(dnsUserRules, object{"rule_set": slices.Clone(rs), "action": "route", "server": dnsSrv})
+						}
 					}
 				}
 			}
@@ -226,18 +234,8 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		rules = append(rules, compactRules(userRules)...)
 	}
 
-	if selected != "" && (len(directDomains) > 0 || len(directSuffixes) > 0 || len(directKeywords) > 0) {
-		r := object{"action": "route", "server": "dns-direct"}
-		if len(directDomains) > 0 {
-			r["domain"] = directDomains
-		}
-		if len(directSuffixes) > 0 {
-			r["domain_suffix"] = directSuffixes
-		}
-		if len(directKeywords) > 0 {
-			r["domain_keyword"] = directKeywords
-		}
-		dnsRules = append(dnsRules, r)
+	if selected != "" && len(dnsUserRules) > 0 {
+		dnsRules = append(dnsRules, compactDNSRules(dnsUserRules)...)
 	}
 	if s.Mode == "rules" && routeFinal == "direct" && selected != "" {
 		// In split/whitelist mode (default DIRECT), resolve non-matching domains via dns-direct

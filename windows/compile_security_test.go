@@ -931,3 +931,88 @@ func TestNaiveProxyCompileAndCheck(t *testing.T) {
 	}
 	runSingBoxCheck(t, res.Config)
 }
+
+func TestDNSRulesSplitModeAndOverridePriority(t *testing.T) {
+	prof, err := parseProfile("vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443?security=tls&sni=example.com#Srv")
+	if err != nil {
+		t.Fatalf("parseProfile: %v", err)
+	}
+	st := state{
+		Capture:       "local",
+		Mode:          "rules",
+		Profiles:      []profile{prof},
+		ActiveProfile: prof.ID,
+		Routing: routingState{
+			DefaultPolicy: "DIRECT",
+			Groups: []ruleGroup{
+				{
+					ID: "g1", Name: "OverrideProxy", Policy: "PROXY", Enabled: true,
+					Rules: []ruleEntry{
+						{Kind: "DOMAIN", Value: "sub.example.ru"},
+						{Kind: "DOMAIN-SUFFIX", Value: "openai.com"},
+					},
+				},
+				{
+					ID: "g2", Name: "RU", Policy: "DIRECT", Enabled: true,
+					Rules: []ruleEntry{
+						{Kind: "DOMAIN-SUFFIX", Value: "example.ru"},
+						{Kind: "GEOSITE", Value: "category-ru"},
+					},
+				},
+			},
+		},
+	}
+
+	res := compile(st, 18130, 18131, "preview")
+	dnsCfg, _ := res.Config["dns"].(object)
+	if dnsCfg["final"] != "dns-direct" {
+		t.Fatalf("expected dns.final=dns-direct in split mode, got %v", dnsCfg["final"])
+	}
+	dnsRules, _ := dnsCfg["rules"].([]object)
+	idxProxyOverride, idxProxyOpenAI, idxDirectSuffix, idxDirectGeosite := -1, -1, -1, -1
+	for i, r := range dnsRules {
+		srv, _ := r["server"].(string)
+		if ds, ok := r["domain"].([]string); ok && contains(ds, "sub.example.ru") && srv == "dns-remote" {
+			idxProxyOverride = i
+		}
+		if ds, ok := r["domain_suffix"].([]string); ok && contains(ds, "openai.com") && srv == "dns-remote" {
+			idxProxyOpenAI = i
+		}
+		if ds, ok := r["domain_suffix"].([]string); ok && contains(ds, "example.ru") && srv == "dns-direct" {
+			idxDirectSuffix = i
+		}
+		if rs, ok := r["rule_set"].([]string); ok && contains(rs, "geosite-category-ru") && srv == "dns-direct" {
+			idxDirectGeosite = i
+		}
+	}
+	if idxProxyOverride < 0 || idxProxyOpenAI < 0 || idxDirectSuffix < 0 || idxDirectGeosite < 0 {
+		t.Fatalf("missing expected DNS rules: override=%d openai=%d directSuffix=%d directGeosite=%d; rules=%#v",
+			idxProxyOverride, idxProxyOpenAI, idxDirectSuffix, idxDirectGeosite, dnsRules)
+	}
+	if idxProxyOverride > idxDirectSuffix {
+		t.Fatalf("DNS priority violated: PROXY override (%d) must precede DIRECT suffix (%d)", idxProxyOverride, idxDirectSuffix)
+	}
+}
+
+func TestCleanupStaleTempDirsAndOldRuntimes(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"core-111", "probe-222", "runtime-old1", "runtime-keep", "webview2"} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cleanupStaleTempDirs(dir)
+	for _, removed := range []string{"core-111", "probe-222"} {
+		if _, err := os.Stat(filepath.Join(dir, removed)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected %s to be removed", removed)
+		}
+	}
+	for _, kept := range []string{"runtime-keep", "webview2", "state.json"} {
+		if _, err := os.Stat(filepath.Join(dir, kept)); err != nil {
+			t.Fatalf("expected %s to be preserved: %v", kept, err)
+		}
+	}
+}

@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	appVersion = "1.0.0.7"
+	appVersion = "1.0.0.8"
 	githubRepo = "MatveyHD-29/Rift"
 )
 
@@ -262,7 +262,10 @@ func (app *application) applyWindowsUpdate(ctx context.Context, version, downloa
 	if !isAllowedUpdateURL(downloadURL) {
 		return fmt.Errorf("недопустимый источник обновления")
 	}
-	if sha256URL != "" && !isAllowedUpdateURL(sha256URL) {
+	if sha256URL == "" {
+		return fmt.Errorf("в релизе отсутствует SHA256SUMS.txt — обновление отменено для безопасности")
+	}
+	if !isAllowedUpdateURL(sha256URL) {
 		return fmt.Errorf("недопустимый источник контрольной суммы")
 	}
 	exePath, err := os.Executable()
@@ -367,7 +370,7 @@ func (app *application) applyWindowsUpdate(ctx context.Context, version, downloa
 	}
 	_, copyErr := io.Copy(out, pr)
 	closeErr := out.Close()
-	if copyErr != nil || closeErr != nil {
+	if copyErr != nil || closeErr != nil || (resp.ContentLength > 0 && pr.read != resp.ContentLength) {
 		_ = os.Remove(stagedPath)
 		return fmt.Errorf("файл обновления повреждён или не скачан полностью")
 	}
@@ -435,10 +438,36 @@ func finishWindowsUpdate(parentPID int, targetExe string) error {
 	if err != nil {
 		return err
 	}
+	newPath := absTarget + ".new"
+	bakPath := absTarget + ".bak"
+	_ = os.Remove(newPath)
+	nf, err := os.OpenFile(newPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
+	if err != nil {
+		return err
+	}
+	if _, err := nf.Write(raw); err != nil {
+		_ = nf.Close()
+		_ = os.Remove(newPath)
+		return err
+	}
+	if err := nf.Sync(); err != nil {
+		_ = nf.Close()
+		_ = os.Remove(newPath)
+		return err
+	}
+	if err := nf.Close(); err != nil {
+		_ = os.Remove(newPath)
+		return err
+	}
+
+	// Two-phase atomic replacement with backup & rollback so targetExe is never left truncated.
 	deadline := time.Now().Add(15 * time.Second)
 	var lastErr error
+	movedOld := false
 	for time.Now().Before(deadline) {
-		if err := os.WriteFile(absTarget, raw, 0755); err == nil {
+		_ = os.Remove(bakPath)
+		if err := os.Rename(absTarget, bakPath); err == nil {
+			movedOld = true
 			lastErr = nil
 			break
 		} else {
@@ -446,8 +475,15 @@ func finishWindowsUpdate(parentPID int, targetExe string) error {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	if lastErr != nil {
+	if !movedOld {
+		_ = os.Remove(newPath)
 		return lastErr
+	}
+	if err := os.Rename(newPath, absTarget); err != nil {
+		// Rollback original binary immediately.
+		_ = os.Rename(bakPath, absTarget)
+		_ = os.Remove(newPath)
+		return err
 	}
 	// Let the exiting process finish releasing its WebView2 user-data lock before relaunching GUI.
 	time.Sleep(500 * time.Millisecond)
@@ -457,6 +493,34 @@ func finishWindowsUpdate(parentPID int, targetExe string) error {
 	}
 	_ = relaunch.Process.Release()
 	return nil
+}
+
+func cleanupOrphanUpdateArtifacts() {
+	selfPath, err := os.Executable()
+	if err != nil {
+		return
+	}
+	absSelf, _ := filepath.Abs(selfPath)
+	if absSelf == "" {
+		return
+	}
+	dir := filepath.Dir(absSelf)
+	base := filepath.Base(absSelf)
+	if strings.EqualFold(base, "Rift.update.exe") {
+		return
+	}
+	for _, candidate := range []string{
+		filepath.Join(dir, "Rift.update.exe"),
+		absSelf + ".bak",
+		absSelf + ".new",
+	} {
+		for i := 0; i < 6; i++ {
+			if err := os.Remove(candidate); err == nil || os.IsNotExist(err) {
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+	}
 }
 
 func cleanupStagedUpdate(stagedPath string) {

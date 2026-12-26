@@ -351,47 +351,44 @@ internal fun ServersScreen(
         }
     }
 
-    // Unified Add Dialog: Clipboard quick-paste + 3 tabs ("Ссылка" / "Подписка" / "JSON")
+    // Unified Smart Add Dialog (auto-detects subscription URL, proxy links, or sing-box JSON)
     if (showAddModal) {
         val clipboard = LocalClipboardManager.current
-        var links by remember { mutableStateOf("") }
-        var jsonConfig by remember { mutableStateOf("") }
+        var rawInput by remember { mutableStateOf("") }
         var subName by remember { mutableStateOf("") }
-        var subUrl by remember { mutableStateOf("") }
-        val modalTitle = when (addModalTab) {
-            1 -> "Добавить подписку"
-            2 -> "Вставить JSON конфиг"
-            else -> "Добавить сервер"
+        val trimmed = rawInput.trim()
+        val lines = remember(trimmed) { trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() } }
+        val looksLikeJson = trimmed.startsWith("{") || trimmed.startsWith("[")
+        val looksLikeSub = lines.size == 1 &&
+            (lines[0].startsWith("http://", true) || lines[0].startsWith("https://", true)) &&
+            !lines[0].contains("@")
+        val detectLabel = when {
+            trimmed.isEmpty() -> "Вставьте ссылку подписки, прокси или JSON"
+            looksLikeJson -> "Распознано: JSON-конфиг sing-box"
+            looksLikeSub -> "Распознано: Подписка (название подтянется с сервера)"
+            else -> "Распознано: Серверы (${lines.size})"
         }
-        val confirmLabel = when (addModalTab) {
-            1 -> "Загрузить"
-            2 -> "Импорт JSON"
-            else -> "Добавить"
-        }
+
         RpDialog(
             p = p,
-            title = modalTitle,
+            title = "Добавить серверы",
             onDismiss = { showAddModal = false },
             confirmButton = {
-                PillBtn(p, confirmLabel, primary = true) {
-                    when (addModalTab) {
-                        0 -> {
-                            runCatching { repository.addProfilesFromText(links) }
-                                .onSuccess { (added, _) -> showAddModal = false; onNotify("Добавлено серверов: $added") }
-                                .onFailure { onNotify(it.message ?: "Ошибка импорта") }
+                PillBtn(p, "Добавить", primary = true) {
+                    if (trimmed.isEmpty()) {
+                        onNotify("Вставьте ссылку подписки, конфиг или JSON")
+                        return@PillBtn
+                    }
+                    if (looksLikeSub) {
+                        scope.launch {
+                            runCatching { repository.addSubscription(subName, trimmed) }
+                                .onSuccess { (n, c) -> showAddModal = false; onNotify("Подписка «$n» добавлена · серверов: $c") }
+                                .onFailure { onNotify("Ошибка: ${it.message}") }
                         }
-                        1 -> {
-                            scope.launch {
-                                runCatching { repository.addSubscription(subName, subUrl) }
-                                    .onSuccess { (n, c) -> showAddModal = false; onNotify("Подписка «$n» добавлена · серверов: $c") }
-                                    .onFailure { onNotify("Ошибка: ${it.message}") }
-                            }
-                        }
-                        else -> {
-                            runCatching { repository.addProfilesFromText(jsonConfig) }
-                                .onSuccess { (added, _) -> showAddModal = false; onNotify("Импортировано из JSON: $added") }
-                                .onFailure { onNotify(it.message ?: "Неверный JSON конфиг") }
-                        }
+                    } else {
+                        runCatching { repository.addProfilesFromText(trimmed) }
+                            .onSuccess { (added, _) -> showAddModal = false; onNotify("Добавлено серверов: $added") }
+                            .onFailure { onNotify(it.message ?: "Ошибка импорта") }
                     }
                 }
             }
@@ -404,28 +401,18 @@ internal fun ServersScreen(
                             onNotify("Буфер обмена пуст")
                             return@Surface
                         }
-                        val looksLikeSub = (clip.startsWith("http://", true) || clip.startsWith("https://", true)) && !clip.contains("@") && !clip.contains("\n")
-                        when {
-                            clip.startsWith("{") || clip.startsWith("[") -> {
-                                addModalTab = 2
-                                jsonConfig = clip
-                                runCatching { repository.addProfilesFromText(clip) }
-                                    .onSuccess { (added, _) -> showAddModal = false; onNotify("Импортировано из буфера (JSON): $added") }
-                                    .onFailure { onNotify("JSON вставлен — проверьте и нажмите «Импорт JSON»") }
+                        rawInput = clip
+                        val clipLines = clip.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                        val clipIsSub = clipLines.size == 1 &&
+                            (clipLines[0].startsWith("http://", true) || clipLines[0].startsWith("https://", true)) &&
+                            !clipLines[0].contains("@")
+                        onNotify(
+                            when {
+                                clip.startsWith("{") || clip.startsWith("[") -> "JSON-конфиг вставлен из буфера"
+                                clipIsSub -> "Ссылка подписки вставлена из буфера"
+                                else -> "Вставлено из буфера (${clipLines.size})"
                             }
-                            looksLikeSub -> {
-                                addModalTab = 1
-                                subUrl = clip
-                                onNotify("URL подписки вставлен из буфера")
-                            }
-                            else -> {
-                                addModalTab = 0
-                                links = clip
-                                runCatching { repository.addProfilesFromText(clip) }
-                                    .onSuccess { (added, _) -> showAddModal = false; onNotify("Добавлено из буфера: $added") }
-                                    .onFailure { onNotify("Текст вставлен из буфера") }
-                            }
-                        }
+                        )
                     },
                     shape = RoundedCornerShape(RiftRadius.Pill),
                     color = p.elevated,
@@ -442,68 +429,41 @@ internal fun ServersScreen(
                     }
                 }
 
-                RiftSegmentedControl(
-                    p = p,
-                    options = listOf("srv" to "Ссылка", "sub" to "Подписка", "json" to "JSON"),
-                    selectedKey = when (addModalTab) {
-                        1 -> "sub"
-                        2 -> "json"
-                        else -> "srv"
-                    },
-                    onSelect = {
-                        addModalTab = when (it) {
-                            "sub" -> 1
-                            "json" -> 2
-                            else -> 0
-                        }
-                    },
+                OutlinedTextField(
+                    value = rawInput,
+                    onValueChange = { rawInput = it },
+                    label = { Text("Подписка, naive+https://, vless:// или JSON") },
+                    minLines = 4,
+                    maxLines = 7,
+                    colors = rpFieldColors(p),
+                    shape = RoundedCornerShape(RiftRadius.Control),
                     modifier = Modifier.fillMaxWidth()
                 )
-                when (addModalTab) {
-                    0 -> {
-                        OutlinedTextField(
-                            value = links,
-                            onValueChange = { links = it },
-                            label = { Text("vless://, anytls://, hy2://, socks5://…") },
-                            minLines = 4,
-                            maxLines = 6,
-                            colors = rpFieldColors(p),
-                            shape = RoundedCornerShape(RiftRadius.Control),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    1 -> {
-                        OutlinedTextField(
-                            value = subName,
-                            onValueChange = { subName = it },
-                            label = { Text("Название (необязательно)") },
-                            singleLine = true,
-                            colors = rpFieldColors(p),
-                            shape = RoundedCornerShape(RiftRadius.Control),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = subUrl,
-                            onValueChange = { subUrl = it },
-                            label = { Text("URL подписки") },
-                            singleLine = true,
-                            colors = rpFieldColors(p),
-                            shape = RoundedCornerShape(RiftRadius.Control),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    else -> {
-                        OutlinedTextField(
-                            value = jsonConfig,
-                            onValueChange = { jsonConfig = it },
-                            label = { Text("sing-box outbound или полный JSON конфиг") },
-                            minLines = 5,
-                            maxLines = 8,
-                            colors = rpFieldColors(p),
-                            shape = RoundedCornerShape(RiftRadius.Control),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+
+                Surface(
+                    shape = RoundedCornerShape(RiftRadius.Small),
+                    color = p.elevated,
+                    border = BorderStroke(1.dp, if (trimmed.isNotEmpty()) p.lineStrong else p.lineSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = detectLabel,
+                        fontSize = 12.sp,
+                        color = if (trimmed.isNotEmpty()) p.ink else p.muted,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+
+                if (looksLikeSub) {
+                    OutlinedTextField(
+                        value = subName,
+                        onValueChange = { subName = it },
+                        label = { Text("Название (необязательно — с сервера)") },
+                        singleLine = true,
+                        colors = rpFieldColors(p),
+                        shape = RoundedCornerShape(RiftRadius.Control),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
