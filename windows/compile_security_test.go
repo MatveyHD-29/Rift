@@ -889,3 +889,45 @@ func TestPhaseA_WindowsSystemProxyRestoreAllFourValues(t *testing.T) {
 		t.Fatalf("expected system-proxy.json to be removed after recovery")
 	}
 }
+
+func TestNaiveProxyCompileAndCheck(t *testing.T) {
+	prof, err := parseProfile("naive+https://alice:s3cr3tpass@example.com:443#Rift-EU")
+	if err != nil {
+		t.Fatalf("parseProfile(naive+https) failed: %v", err)
+	}
+	if prof.Outbound["type"] != "naive" {
+		t.Fatalf("expected outbound type=naive, got %v", prof.Outbound["type"])
+	}
+	st := state{
+		Capture:         "local",
+		Mode:            "rules",
+		Profiles:        []profile{prof},
+		ActiveProfile:   prof.ID,
+		UTLSFingerprint: "chrome",
+		TLSFragment:     true,
+	}
+
+	res := compile(st, 18120, 18121, "preview")
+	outbounds, _ := res.Config["outbounds"].([]object)
+	var naiveOb object
+	for _, ob := range outbounds {
+		if ob["tag"] == "node-"+prof.ID {
+			naiveOb = ob
+			break
+		}
+	}
+	if naiveOb == nil {
+		t.Fatalf("compiled config missing naive outbound")
+	}
+	tlsObj, _ := naiveOb["tls"].(object)
+	if tlsObj == nil || tlsObj["enabled"] != true {
+		t.Fatalf("expected naive tls.enabled=true, got %#v", tlsObj)
+	}
+	if _, hasUTLS := tlsObj["utls"]; hasUTLS {
+		t.Fatalf("naive outbound must not include utls")
+	}
+	if _, hasFrag := tlsObj["fragment"]; hasFrag {
+		t.Fatalf("naive outbound must not include tls.fragment")
+	}
+	runSingBoxCheck(t, res.Config)
+}
