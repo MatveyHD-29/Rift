@@ -75,7 +75,7 @@ func setRunKey(exePath string) error {
 	}
 	defer syscall.RegCloseKey(key)
 	field, _ := syscall.UTF16PtrFromString(autoStartValueName)
-	val := fmt.Sprintf(`"%s" -minimized`, exePath)
+	val := fmt.Sprintf(`"%s"`, exePath)
 	utf16Val, err := syscall.UTF16FromString(val)
 	if err != nil {
 		return err
@@ -178,7 +178,6 @@ func buildAutoStartTaskXML(exePath, workDir, userID string) []byte {
   <Actions Context="Author">
     <Exec>
       <Command>"%s"</Command>
-      <Arguments>-minimized</Arguments>
       <WorkingDirectory>%s</WorkingDirectory>
     </Exec>
   </Actions>

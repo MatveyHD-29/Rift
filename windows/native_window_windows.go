@@ -33,6 +33,9 @@ var (
 	trackPopupMenu       = user32.NewProc("TrackPopupMenu")
 	destroyMenu          = user32.NewProc("DestroyMenu")
 	getCursorPos         = user32.NewProc("GetCursorPos")
+	getWindowRectProc    = user32.NewProc("GetWindowRect")
+	isIconicProc         = user32.NewProc("IsIconic")
+	isZoomedProc         = user32.NewProc("IsZoomed")
 	destroyWindowProc    = user32.NewProc("DestroyWindow")
 	destroyIconProc      = user32.NewProc("DestroyIcon")
 )
@@ -46,6 +49,7 @@ const (
 	wmDestroy       = 0x0002
 	wmSize          = 0x0005
 	wmGetMinMaxInfo = 0x0024
+	wmExitSizeMove  = 0x0232
 	sizeMinimized   = 1
 	wmCommand      = 0x0111
 	wmAppTray      = 0x8001
@@ -283,6 +287,39 @@ type minMaxInfo struct {
 	MaxTrackSize winPoint
 }
 
+type winRect struct {
+	Left, Top, Right, Bottom int32
+}
+
+func (ui *nativeUI) saveWindowRect() {
+	if ui == nil || ui.hwnd == 0 || ui.app == nil {
+		return
+	}
+	if r, _, _ := isIconicProc.Call(ui.hwnd); r != 0 {
+		return
+	}
+	if r, _, _ := isZoomedProc.Call(ui.hwnd); r != 0 {
+		return
+	}
+	var rc winRect
+	if r, _, _ := getWindowRectProc.Call(ui.hwnd, uintptr(unsafe.Pointer(&rc))); r == 0 {
+		return
+	}
+	w := int(rc.Right - rc.Left)
+	h := int(rc.Bottom - rc.Top)
+	if w < 640 || w > 3840 || h < 480 || h > 2160 {
+		return
+	}
+	ui.app.mu.Lock()
+	changed := ui.app.state.WindowWidth != w || ui.app.state.WindowHeight != h
+	if changed {
+		ui.app.state.WindowWidth = w
+		ui.app.state.WindowHeight = h
+		_ = ui.app.save()
+	}
+	ui.app.mu.Unlock()
+}
+
 func mainWindowSubclassProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	ui := activeNativeUI
 	if msg == wmGetMinMaxInfo && lParam != 0 {
@@ -291,12 +328,18 @@ func mainWindowSubclassProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) ui
 		mmi.MinTrackSize.Y = 600
 		return 0
 	}
+	if ui != nil && (msg == wmExitSizeMove || msg == wmEndSession) {
+		ui.saveWindowRect()
+	}
 	if ui != nil && msg == wmSize {
 		if wParam == sizeMinimized {
 			ui.setHidden(true)
 		} else if wParam == 0 || wParam == 2 {
 			ui.setHidden(false)
 		}
+	}
+	if ui != nil && msg == wmClose {
+		ui.saveWindowRect()
 	}
 	if ui != nil && msg == wmClose && !ui.forceQuit.Load() {
 		ui.app.mu.Lock()

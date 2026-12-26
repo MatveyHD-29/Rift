@@ -527,18 +527,6 @@ $("theme-toggle")?.addEventListener("click", () => {
 });
 
 $("power-toggle")?.addEventListener("click", toggleConnection);
-let resizeSaveTimer = null;
-window.addEventListener("resize", () => {
-  clearTimeout(resizeSaveTimer);
-  resizeSaveTimer = setTimeout(() => {
-    const dpr = window.devicePixelRatio || 1;
-    const w = Math.round((window.outerWidth || window.innerWidth) * dpr);
-    const h = Math.round((window.outerHeight || window.innerHeight) * dpr);
-    if (w >= 640 && h >= 480) {
-      api("/api/action", {action: "window-size", width: w, height: h}).catch(() => {});
-    }
-  }, 500);
-});
 
 for (const nav of document.querySelectorAll("nav button")) {
   nav.addEventListener("click",() => {

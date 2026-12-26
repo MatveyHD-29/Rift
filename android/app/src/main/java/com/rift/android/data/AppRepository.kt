@@ -340,13 +340,18 @@ class AppRepository(private val context: Context) {
         if (host.isEmpty() || port <= 0) return 0
         val proto = profile.type.lowercase()
         if (proto == "hysteria2" || proto == "hysteria" || proto == "wireguard" || proto == "tuic") return 0
-        return runCatching {
-            val start = System.nanoTime()
-            java.net.Socket().use { sock ->
-                sock.connect(java.net.InetSocketAddress(host, port), 2500)
-            }
-            ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
-        }.getOrDefault(0)
+        var best = 0
+        repeat(2) {
+            val ms = runCatching {
+                val start = System.nanoTime()
+                java.net.Socket().use { sock ->
+                    sock.connect(java.net.InetSocketAddress(host, port), 2000)
+                }
+                ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
+            }.getOrDefault(0)
+            if (ms > 0 && (best == 0 || ms < best)) best = ms
+        }
+        return best
     }
 
     fun exportBackupJson(): String = BackupCodec.exportBackupJson(_state.value)

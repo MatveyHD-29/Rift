@@ -200,19 +200,28 @@ func tcpPingProfile(ctx context.Context, p profile) (int, error) {
 			return ms, nil
 		}
 	}
-	dialer := &net.Dialer{Timeout: 3 * time.Second}
+	dialer := &net.Dialer{Timeout: 2500 * time.Millisecond}
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	start := time.Now()
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
-	if err != nil {
+	best := 0
+	for i := 0; i < 2; i++ {
+		start := time.Now()
+		conn, err := dialer.DialContext(ctx, "tcp", addr)
+		if err != nil {
+			continue
+		}
+		_ = conn.Close()
+		ms := int(time.Since(start).Milliseconds())
+		if ms < 1 {
+			ms = 1
+		}
+		if best == 0 || ms < best {
+			best = ms
+		}
+	}
+	if best == 0 {
 		return 0, errors.New("сервер не ответил на пинг")
 	}
-	_ = conn.Close()
-	ms := int(time.Since(start).Milliseconds())
-	if ms < 1 {
-		ms = 1
-	}
-	return ms, nil
+	return best, nil
 }
 
 func icmpPingHost(ctx context.Context, host string) (int, error) {

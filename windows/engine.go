@@ -52,24 +52,32 @@ type engine struct {
 }
 
 const (
-	urlTestEndpoint  = "http://cp.cloudflare.com/generate_204"
-	urlTestTimeoutMs = 5000
+	urlTestEndpoint         = "http://cp.cloudflare.com/generate_204"
+	urlTestFallbackEndpoint = "http://www.gstatic.com/generate_204"
+	urlTestTimeoutMs        = 5000
 )
 
 func (e *engine) testProxyDelay(ctx context.Context, tag string, timeoutMs int) (int, error) {
 	if timeoutMs <= 0 {
 		timeoutMs = urlTestTimeoutMs
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs+1500)*time.Millisecond)
-	defer cancel()
-	var resp struct {
-		Delay int `json:"delay"`
+	endpoints := []string{urlTestEndpoint, urlTestFallbackEndpoint}
+	for _, ep := range endpoints {
+		reqCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs+1500)*time.Millisecond)
+		var resp struct {
+			Delay int `json:"delay"`
+		}
+		path := fmt.Sprintf("/proxies/%s/delay?url=%s&timeout=%d", url.PathEscape(tag), url.QueryEscape(ep), timeoutMs)
+		err := e.call(reqCtx, path, &resp)
+		cancel()
+		if err == nil && resp.Delay > 0 {
+			return resp.Delay, nil
+		}
+		if ctx.Err() != nil {
+			break
+		}
 	}
-	path := fmt.Sprintf("/proxies/%s/delay?url=%s&timeout=%d", url.PathEscape(tag), url.QueryEscape(urlTestEndpoint), timeoutMs)
-	if err := e.call(reqCtx, path, &resp); err != nil || resp.Delay <= 0 {
-		return 0, errors.New("сервер недоступен")
-	}
-	return resp.Delay, nil
+	return 0, errors.New("сервер недоступен")
 }
 
 func (e *engine) running() bool {

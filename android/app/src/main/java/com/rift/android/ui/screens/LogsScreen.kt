@@ -311,30 +311,35 @@ internal fun LogsScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 12.dp),
-                    shape = RoundedCornerShape(RiftRadius.Pill),
+                    shape = CircleShape,
                     color = p.elevated,
                     border = BorderStroke(1.dp, p.lineStrong),
                     shadowElevation = 10.dp
                 ) {
                     Row(
-                        modifier = Modifier.padding(4.dp),
+                        modifier = Modifier.height(44.dp).padding(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (selected.isNotEmpty()) {
                             Surface(
                                 onClick = { showAddToGroup = true },
-                                shape = RoundedCornerShape(RiftRadius.Pill),
+                                modifier = Modifier.height(36.dp),
+                                shape = CircleShape,
                                 color = p.navActiveBg,
                                 border = BorderStroke(1.dp, p.navActiveBorder)
                             ) {
-                                Text(
-                                    "+ В группу (${selected.size})",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = p.navActiveInk,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "+ В группу (${selected.size})",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = p.navActiveInk
+                                    )
+                                }
                             }
                             Box(Modifier.width(1.dp).height(18.dp).background(p.lineSubtle))
                             IconButton(onClick = { selected = emptySet() }, modifier = Modifier.size(36.dp)) {
@@ -361,22 +366,29 @@ internal fun LogsScreen(
                                         }
                                     }
                                 },
-                                shape = RoundedCornerShape(RiftRadius.Pill),
+                                modifier = Modifier.height(36.dp),
+                                shape = CircleShape,
                                 color = if (paused) p.warn.copy(alpha = 0.16f) else Color.Transparent
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    Icon(
+                                        imageVector = if (isActiveRec) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                        contentDescription = null,
+                                        tint = if (paused) p.warn else p.ink,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                     Text(
                                         text = when {
-                                            !runtime.recordingDomains -> "▶  Старт"
-                                            paused -> "▶  Продолжить"
-                                            else -> "⏸  Пауза"
+                                            !runtime.recordingDomains -> "Старт"
+                                            paused -> "Продолжить"
+                                            else -> "Пауза"
                                         },
                                         fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = FontWeight.Medium,
                                         color = if (paused) p.warn else p.ink
                                     )
                                 }
