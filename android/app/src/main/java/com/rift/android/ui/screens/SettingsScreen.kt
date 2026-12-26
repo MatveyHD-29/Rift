@@ -94,7 +94,9 @@ internal fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var updating by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableStateOf(-1) }
+    var updateModalVersion by remember { mutableStateOf<String?>(null) }
+    var updateProgress by remember { mutableStateOf(Updater.DownloadProgress()) }
+    var pendingApk by remember { mutableStateOf<java.io.File?>(null) }
     val reducedMotion = RiftGlobeConfig.isReducedMotion(context)
     var openSection by rememberSaveable { mutableStateOf("") }
 
@@ -191,7 +193,6 @@ internal fun SettingsScreen(
                         CipherRevealText(text = "Обновление", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = p.ink, durationMs = 200L)
                         CipherRevealText(
                             text = when {
-                                updating && downloadProgress in 0..100 -> "Скачивание… $downloadProgress%"
                                 updating -> "Проверка…"
                                 availableUpdate?.available == true -> "Доступна версия v${availableUpdate.latestVersion}"
                                 else -> "Текущая версия v${Updater.CURRENT_VERSION}"
@@ -208,21 +209,52 @@ internal fun SettingsScreen(
                             if (updating) return@Surface
                             scope.launch {
                                 updating = true
-                                downloadProgress = -1
                                 try {
                                     val info = if (availableUpdate?.available == true) availableUpdate else Updater.check()
                                     onUpdateInfo(info)
                                     if (info.available && info.downloadUrl.isNotEmpty()) {
-                                        onNotify("Открываю загрузку v${info.latestVersion}…")
-                                        Updater.openUpdate(context, info.downloadUrl)
+                                        val existing = pendingApk?.takeIf { it.exists() }
+                                        if (existing != null) {
+                                            if (Updater.installApk(context, existing)) {
+                                                updateModalVersion = null
+                                            } else {
+                                                updateModalVersion = info.latestVersion
+                                                updateProgress = Updater.DownloadProgress(
+                                                    stage = "permission",
+                                                    percent = 100,
+                                                    error = "Разрешите установку из этого источника и нажмите «Установить»"
+                                                )
+                                            }
+                                            return@launch
+                                        }
+                                        updateModalVersion = info.latestVersion
+                                        updateProgress = Updater.DownloadProgress(stage = "downloading", percent = 0)
+                                        val apk = Updater.downloadAndVerify(context, info) { prog ->
+                                            updateProgress = prog
+                                        }
+                                        pendingApk = apk
+                                        if (Updater.installApk(context, apk)) {
+                                            updateModalVersion = null
+                                        } else {
+                                            updateProgress = Updater.DownloadProgress(
+                                                stage = "permission",
+                                                downloaded = apk.length(),
+                                                total = apk.length(),
+                                                percent = 100,
+                                                error = "Разрешите установку из этого источника и нажмите «Установить»"
+                                            )
+                                        }
                                     } else {
                                         onNotify("Установлена последняя версия v${info.currentVersion}")
                                     }
                                 } catch (e: Exception) {
-                                    onNotify("Ошибка: ${e.message}")
+                                    if (updateModalVersion != null) {
+                                        updateProgress = Updater.DownloadProgress(stage = "error", error = e.message ?: "Ошибка обновления")
+                                    } else {
+                                        onNotify("Ошибка: ${e.message}")
+                                    }
                                 } finally {
                                     updating = false
-                                    downloadProgress = -1
                                 }
                             }
                         },
@@ -453,6 +485,138 @@ internal fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillBtn(p, "Полный импорт", primary = true, modifier = Modifier.weight(1f), onClick = onImportFull)
                     PillBtn(p, "Полный экспорт", primary = false, modifier = Modifier.weight(1f), onClick = onExportFull)
+                }
+            }
+        }
+    }
+
+    updateModalVersion?.let { ver ->
+        val prog = updateProgress
+        val canDismiss = prog.stage == "error" || prog.stage == "permission"
+        val stageText = when (prog.stage) {
+            "downloading" -> "Загрузка обновления"
+            "verifying" -> "Проверка SHA-256"
+            "installing" -> "Открытие установщика"
+            "permission" -> "Требуется разрешение"
+            else -> "Ошибка обновления"
+        }
+        val dotColor = when (prog.stage) {
+            "installing" -> p.ok
+            "error" -> p.err
+            "permission" -> p.warn
+            else -> p.accent
+        }
+        val fmtMb: (Long) -> String = { b -> String.format(java.util.Locale.US, "%.1f", b / (1024.0 * 1024.0)).replace('.', ',') }
+        val bytesText = when {
+            prog.total > 0L -> "${fmtMb(prog.downloaded)} / ${fmtMb(prog.total)} МБ"
+            prog.downloaded > 0L -> "${fmtMb(prog.downloaded)} МБ"
+            else -> "Подготовка"
+        }
+
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { if (canDismiss) updateModalVersion = null }
+        ) {
+            Surface(
+                shape = RoundedCornerShape(RiftRadius.Panel),
+                color = p.card,
+                border = BorderStroke(1.dp, p.line),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Обновление Rift", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = p.ink)
+                        Surface(
+                            shape = RoundedCornerShape(RiftRadius.Pill),
+                            color = p.elevated,
+                            border = BorderStroke(1.dp, p.lineSubtle)
+                        ) {
+                            Text(
+                                "v$ver",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = FontFamily.Monospace,
+                                color = p.secondary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(dotColor)
+                        )
+                        Text(stageText, fontSize = 13.sp, color = p.secondary)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(p.elevated)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth((prog.percent / 100f).coerceIn(0f, 1f))
+                                .fillMaxHeight()
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(dotColor)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(bytesText, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = p.muted)
+                        Text("${prog.percent}%", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = p.muted)
+                    }
+
+                    if (prog.error.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(RiftRadius.Control),
+                            color = (if (prog.stage == "permission") p.warn else p.err).copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, (if (prog.stage == "permission") p.warn else p.err).copy(alpha = 0.28f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                prog.error,
+                                fontSize = 12.5.sp,
+                                color = if (prog.stage == "permission") p.warn else p.err,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    if (canDismiss) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                        ) {
+                            PillBtn(p, "Закрыть") { updateModalVersion = null }
+                            if (prog.stage == "permission" && pendingApk?.exists() == true) {
+                                PillBtn(p, "Установить", primary = true) {
+                                    val apk = pendingApk ?: return@PillBtn
+                                    if (Updater.installApk(context, apk)) {
+                                        updateModalVersion = null
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
