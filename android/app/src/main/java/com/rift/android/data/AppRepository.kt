@@ -68,7 +68,7 @@ class AppRepository(private val context: Context) {
     private val _pings = MutableStateFlow<Map<String, String>>(emptyMap())
     val pings: StateFlow<Map<String, String>> = _pings.asStateFlow()
 
-    data class GeoInfo(val country: String, val countryCode: String, val city: String, val lat: Double, val lon: Double)
+    data class GeoInfo(val country: String, val countryCode: String, val city: String, val lat: Double, val lon: Double, val ip: String = "")
     private val geoStore = GeoIpStore(context.filesDir)
     val geo: StateFlow<Map<String, GeoInfo>> get() = geoStore.geo
     val homeGeo: GeoInfo? get() = geoStore.homeGeo

@@ -28,9 +28,10 @@ type geoInfo struct {
 }
 
 var (
-	geoCacheMu    sync.Mutex
-	geoCache      = make(map[string]geoInfo)
-	geoCacheFile  string
+	geoCacheMu      sync.Mutex
+	geoCache        = make(map[string]geoInfo)
+	geoCheckedAt    = make(map[string]time.Time)
+	geoCacheFile    string
 	geoSaveTimer  *time.Timer
 	geoSem        = make(chan struct{}, 3)
 	geoClient  = &http.Client{
@@ -71,19 +72,24 @@ func lookupGeoIP(ctx context.Context, host string) (geoInfo, error) {
 	if len(host) > 253 || strings.ContainsAny(host, "/\\ \t\r\n?#") {
 		return geoInfo{}, fmt.Errorf("invalid host")
 	}
+	_, isLiteralIP := netip.ParseAddr(host)
 	geoCacheMu.Lock()
-	if cached, ok := geoCache[host]; ok {
-		geoCacheMu.Unlock()
+	cached, hasCached := geoCache[host]
+	checkedAt := geoCheckedAt[host]
+	geoCacheMu.Unlock()
+	if hasCached && (isLiteralIP == nil || (cached.IP != "" && time.Since(checkedAt) < 5*time.Minute)) {
 		return cached, nil
 	}
-	geoCacheMu.Unlock()
 
 	ipStr := host
-	if _, err := netip.ParseAddr(host); err != nil {
+	if isLiteralIP != nil {
 		resolveCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		addrs, lookupErr := net.DefaultResolver.LookupNetIP(resolveCtx, "ip", host)
 		cancel()
 		if lookupErr != nil || len(addrs) == 0 {
+			if hasCached {
+				return cached, nil
+			}
 			return geoInfo{Found: false}, nil
 		}
 		ipStr = addrs[0].Unmap().String()
@@ -95,6 +101,13 @@ func lookupGeoIP(ctx context.Context, host string) (geoInfo, error) {
 		return info, nil
 	}
 	cleanIP := parsedAddr.Unmap().String()
+	geoCacheMu.Lock()
+	geoCheckedAt[host] = time.Now()
+	if cur, ok := geoCache[host]; ok && cur.IP == cleanIP {
+		geoCacheMu.Unlock()
+		return cur, nil
+	}
+	geoCacheMu.Unlock()
 
 	select {
 	case geoSem <- struct{}{}:
@@ -105,9 +118,9 @@ func lookupGeoIP(ctx context.Context, host string) (geoInfo, error) {
 
 	// Double-check cache after acquiring semaphore.
 	geoCacheMu.Lock()
-	if cached, ok := geoCache[host]; ok {
+	if cur, ok := geoCache[host]; ok && cur.IP == cleanIP {
 		geoCacheMu.Unlock()
-		return cached, nil
+		return cur, nil
 	}
 	geoCacheMu.Unlock()
 

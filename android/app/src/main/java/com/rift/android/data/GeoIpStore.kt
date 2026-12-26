@@ -29,6 +29,7 @@ internal class GeoIpStore(private val filesDir: File) {
     val geo: StateFlow<Map<String, AppRepository.GeoInfo>> = _geo.asStateFlow()
     val homeGeo: AppRepository.GeoInfo? get() = _geo.value[homeGeoKey]
     @Volatile private var homeGeoFetchedAtMs: Long = 0L
+    private val hostCheckedAtMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     suspend fun ensureHomeGeo() = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
@@ -46,13 +47,21 @@ internal class GeoIpStore(private val filesDir: File) {
 
     suspend fun ensureGeo(host: String) = withContext(Dispatchers.IO) {
         val clean = host.trim().trim('[', ']')
-        if (clean.isEmpty() || _geo.value.containsKey(clean)) return@withContext
+        if (clean.isEmpty()) return@withContext
+        val now = System.currentTimeMillis()
+        val cached = _geo.value[clean]
+        val lastCheck = hostCheckedAtMs[clean] ?: 0L
+        if (cached != null && cached.ip.isNotEmpty() && now - lastCheck < 5 * 60 * 1000L) return@withContext
         val addr = runCatching { InetAddress.getByName(clean) }.getOrNull() ?: return@withContext
         if (!isPublicGlobalAddress(addr)) return@withContext
         val ip = addr.hostAddress ?: return@withContext
+        hostCheckedAtMs[clean] = now
+        if (cached != null && cached.ip == ip) return@withContext
         geoSem.withPermit {
-            if (_geo.value.containsKey(clean)) return@withPermit
-            val info = fetchGeoIpWhoIs(ip) ?: fetchGeoJs(ip) ?: return@withPermit
+            val curCached = _geo.value[clean]
+            if (curCached != null && curCached.ip == ip) return@withPermit
+            val fetched = fetchGeoIpWhoIs(ip) ?: fetchGeoJs(ip) ?: return@withPermit
+            val info = fetched.copy(ip = ip)
             val next = synchronized(geoLock) {
                 val cur = _geo.value
                 val base = if (cur.size >= 512) {
@@ -124,7 +133,7 @@ internal class GeoIpStore(private val filesDir: File) {
                 val k = it.next()
                 if (k == homeGeoKey) continue
                 val o = root.getJSONObject(k)
-                map[k] = AppRepository.GeoInfo(o.optString("c"), o.optString("cc"), o.optString("city"), o.optDouble("lat"), o.optDouble("lon"))
+                map[k] = AppRepository.GeoInfo(o.optString("c"), o.optString("cc"), o.optString("city"), o.optDouble("lat"), o.optDouble("lon"), o.optString("ip", ""))
             }
             map
         }.getOrDefault(emptyMap())
@@ -134,7 +143,7 @@ internal class GeoIpStore(private val filesDir: File) {
         val root = JSONObject()
         for ((k, v) in map) {
             if (k == homeGeoKey) continue
-            root.put(k, JSONObject().put("c", v.country).put("cc", v.countryCode).put("city", v.city).put("lat", v.lat).put("lon", v.lon))
+            root.put(k, JSONObject().put("c", v.country).put("cc", v.countryCode).put("city", v.city).put("lat", v.lat).put("lon", v.lon).put("ip", v.ip))
         }
         val tmp = File(filesDir, "geoip-cache.json.tmp")
         tmp.writeText(root.toString())
