@@ -316,6 +316,10 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, imported)
 		return
 	}
+	if input.Action == "read-clipboard" {
+		respond(w, 200, object{"text": readClipboardText()})
+		return
+	}
 	if input.Action == "check-update" {
 		info, err := checkForUpdate(r.Context())
 		if err != nil {
@@ -453,9 +457,6 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		name := strings.TrimSpace(input.Name)
-		if name == "" {
-			name = parsed.Hostname()
-		}
 		app.mu.Lock()
 		proxyAddr := app.activeProxyURL()
 		app.mu.Unlock()
@@ -463,6 +464,12 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			respond(w, 400, object{"error": err.Error()})
 			return
+		}
+		if name == "" {
+			name = parseProfileTitle(headers)
+		}
+		if name == "" {
+			name = parsed.Hostname()
 		}
 		sub := subscription{
 			ID:      randomID(),

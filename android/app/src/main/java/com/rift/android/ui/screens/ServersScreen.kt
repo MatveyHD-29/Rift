@@ -159,60 +159,114 @@ internal fun ServersScreen(
                         border = BorderStroke(1.dp, p.line),
                         modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
+                        val usageInfo = remember(sub.usage) { parseSubscriptionUsage(sub.usage) }
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        collapsedSubs = if (isCollapsed) collapsedSubs - sub.id else collapsedSubs + sub.id
-                                    },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Icon(
-                                    Icons.Outlined.ArrowDropDown,
-                                    contentDescription = if (isCollapsed) "Развернуть" else "Свернуть",
-                                    modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = chevronRot },
-                                    tint = p.secondary
-                                )
-                                CipherRevealText(
-                                    text = "${sub.name} (${subProfiles.size})",
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    color = p.ink,
-                                    durationMs = 400L
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable {
+                                            collapsedSubs = if (isCollapsed) collapsedSubs - sub.id else collapsedSubs + sub.id
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.ArrowDropDown,
+                                        contentDescription = if (isCollapsed) "Развернуть" else "Свернуть",
+                                        modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = chevronRot },
+                                        tint = p.secondary
+                                    )
+                                    CipherRevealText(
+                                        text = "${sub.name} (${subProfiles.size})",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        color = p.ink,
+                                        durationMs = 400L
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        collapsedSubs = collapsedSubs - sub.id
+                                        scope.launch { subProfiles.forEach { launch { repository.pingProfile(it) } } }
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Bolt, "Пинг группы", Modifier.size(15.dp), tint = p.muted)
+                                }
+                                IconButton(onClick = { renameSubTarget = sub }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(14.dp), tint = p.muted)
+                                }
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            runCatching { repository.refreshSubscription(sub.id) }
+                                                .onSuccess { (n, c) -> onNotify("Подписка «$n» обновлена · серверов: $c") }
+                                                .onFailure { onNotify("Ошибка обновления: ${it.message}") }
+                                        }
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Refresh, "Обновить", Modifier.size(15.dp), tint = p.muted)
+                                }
+                                IconButton(onClick = { repository.removeSubscription(sub.id) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Outlined.Close, "Удалить", Modifier.size(15.dp), tint = p.muted)
+                                }
                             }
-                            IconButton(
-                                onClick = {
-                                    collapsedSubs = collapsedSubs - sub.id
-                                    scope.launch { subProfiles.forEach { launch { repository.pingProfile(it) } } }
-                                },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(Icons.Outlined.Bolt, "Пинг группы", Modifier.size(15.dp), tint = p.muted)
-                            }
-                            IconButton(onClick = { renameSubTarget = sub }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(14.dp), tint = p.muted)
-                            }
-                            IconButton(
-                                onClick = {
-                                    scope.launch {
-                                        runCatching { repository.refreshSubscription(sub.id) }
-                                            .onSuccess { (n, c) -> onNotify("Подписка «$n» обновлена · серверов: $c") }
-                                            .onFailure { onNotify("Ошибка обновления: ${it.message}") }
+                            if (usageInfo != null) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = usageInfo.trafficText,
+                                            fontSize = 11.5.sp,
+                                            color = p.muted
+                                        )
+                                        if (usageInfo.expireText.isNotEmpty()) {
+                                            Text(
+                                                text = usageInfo.expireText,
+                                                fontSize = 11.5.sp,
+                                                color = when {
+                                                    usageInfo.expired -> p.err
+                                                    usageInfo.expiringSoon -> p.warn
+                                                    else -> p.muted
+                                                }
+                                            )
+                                        }
                                     }
-                                },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(Icons.Outlined.Refresh, "Обновить", Modifier.size(15.dp), tint = p.muted)
-                            }
-                            IconButton(onClick = { repository.removeSubscription(sub.id) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Outlined.Close, "Удалить", Modifier.size(15.dp), tint = p.muted)
+                                    if (usageInfo.progress >= 0f) {
+                                        val barColor = when {
+                                            usageInfo.progress >= 0.95f -> p.err
+                                            usageInfo.progress >= 0.80f -> p.warn
+                                            else -> p.accent
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(3.dp)
+                                                .clip(CircleShape)
+                                                .background(p.elevated)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(usageInfo.progress)
+                                                    .fillMaxHeight()
+                                                    .clip(CircleShape)
+                                                    .background(barColor)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -605,4 +659,68 @@ private fun ServerRow(
             }
         }
     }
+}
+
+private data class SubUsageInfo(
+    val trafficText: String,
+    val expireText: String,
+    val progress: Float,
+    val expired: Boolean,
+    val expiringSoon: Boolean
+)
+
+private fun fmtSubBytes(bytes: Long): String {
+    val tb = 1024.0 * 1024.0 * 1024.0 * 1024.0
+    val gb = 1024.0 * 1024.0 * 1024.0
+    val mb = 1024.0 * 1024.0
+    return when {
+        bytes >= tb -> String.format(java.util.Locale.US, "%.2f ТБ", bytes / tb).replace('.', ',')
+        bytes >= gb -> String.format(java.util.Locale.US, "%.1f ГБ", bytes / gb).replace('.', ',')
+        bytes >= mb -> "${(bytes / mb).toLong()} МБ"
+        else -> "${(bytes / 1024L).coerceAtLeast(0L)} КБ"
+    }
+}
+
+private fun parseSubscriptionUsage(raw: String): SubUsageInfo? {
+    if (raw.isBlank()) return null
+    val map = mutableMapOf<String, Long>()
+    for (part in raw.split(';', ',', ' ')) {
+        val eq = part.indexOf('=')
+        if (eq <= 0) continue
+        val k = part.substring(0, eq).trim().lowercase()
+        val v = part.substring(eq + 1).trim().toDoubleOrNull()?.toLong() ?: continue
+        if (v >= 0L) map[k] = v
+    }
+    val used = (map["upload"] ?: 0L) + (map["download"] ?: 0L)
+    val total = map["total"] ?: 0L
+    val expire = map["expire"] ?: 0L
+    if (used == 0L && total == 0L && expire == 0L) return null
+
+    val trafficText = when {
+        total > 0L -> "${fmtSubBytes(used)} / ${fmtSubBytes(total)}"
+        used > 0L -> "${fmtSubBytes(used)} · безлимит"
+        else -> ""
+    }
+    val progress = if (total > 0L) (used.toFloat() / total.toFloat()).coerceIn(0f, 1f) else -1f
+
+    var expireText = ""
+    var expired = false
+    var expiringSoon = false
+    if (expire > 0L) {
+        val expMs = expire * 1000L
+        val dateStr = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.US).format(java.util.Date(expMs))
+        val diffDays = ((expMs - System.currentTimeMillis() + 86_399_999L) / 86_400_000L).toInt()
+        when {
+            diffDays <= 0 -> {
+                expireText = "Истекла $dateStr"
+                expired = true
+            }
+            diffDays <= 3 -> {
+                expireText = "До $dateStr ($diffDays дн.)"
+                expiringSoon = true
+            }
+            else -> expireText = "До $dateStr"
+        }
+    }
+    return SubUsageInfo(trafficText, expireText, progress, expired, expiringSoon)
 }

@@ -18,38 +18,144 @@ function quickRule(domain) {
 }
 
 function ruleGroupDialog(existing) {
-  const name = input("text","Например: Банки", existing ? existing.name : "");
-  const policy = select(policyOptions(), existing ? existing.policy : "DIRECT");
-  const icon = iconPicker(existing ? resolveGroupIconKey(existing) : "globe");
-  const rulesText = element("textarea");
-  rulesText.rows = 4;
-  rulesText.placeholder = "По одному правилу на строку, например:\ntbank.ru\nDOMAIN-SUFFIX,sberbank.ru\nGEOIP,RU,no-resolve";
-  if (existing && existing.rules) {
-    rulesText.value = existing.rules.map(r => r.extra ? `${r.kind},${r.value},${r.extra}` : `${r.kind},${r.value}`).join("\n");
+  const dlg = element("dialog", undefined, "rg-editor-dialog");
+  const nameInput = input("text", "Например: Банки", existing ? existing.name : "");
+  const policySel = select(policyOptions(), existing ? existing.policy : "DIRECT");
+  const iconSel = iconPicker(existing ? resolveGroupIconKey(existing) : "globe");
+
+  let rules = (existing && existing.rules) ? existing.rules.map(r => ({...r})) : [];
+  let searchQuery = "";
+
+  const searchInput = input("text", "Поиск по доменам и правилам…");
+  const quickAddInput = input("text", "Добавить домен (напр. vk.com) или DOMAIN,site.com");
+  const countEl = element("span", "", "rg-editor-count");
+  const listEl = element("div", undefined, "rg-editor-list");
+  const errEl = element("div", "", "upd-error");
+  errEl.hidden = true;
+
+  const shortKind = k => ({
+    "DOMAIN-SUFFIX": "SUFFIX",
+    "DOMAIN-KEYWORD": "KEYWORD",
+    "DOMAIN-REGEX": "REGEX",
+    "PROCESS-NAME": "APP",
+    "RULE-SET": "SET"
+  }[k] || k);
+
+  function parseRuleLine(raw) {
+    const line = raw.trim();
+    if (!line) return null;
+    const parts = line.split(",").map(s => s.trim()).filter(Boolean);
+    if (parts.length === 1) return {kind: "DOMAIN-SUFFIX", value: parts[0]};
+    return {kind: parts[0].toUpperCase(), value: parts[1], extra: parts.slice(2).join(",")};
   }
-  dialog(existing ? "Изменить группу правил" : "Новая группа правил", [
-    ["Название группы", name],
-    ["Куда направлять (политика / группа)", policy],
-    ["Иконка", icon],
-    ["Домены и правила", rulesText]
-  ], () => {
-    const entries = rulesText.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(line => {
-      const parts = line.split(",").map(s => s.trim()).filter(Boolean);
-      if (parts.length === 1) return {kind: "DOMAIN-SUFFIX", value: parts[0]};
-      return {kind: parts[0].toUpperCase(), value: parts[1], extra: parts.slice(2).join(",")};
-    });
-    return act({
-      action: "save-rule-group",
-      ruleGroup: {
-        original: existing ? existing.name : "",
-        name: name.value.trim(),
-        policy: policy.value,
-        enabled: existing ? existing.enabled : true,
-        icon: icon.value,
-        rules: entries
-      }
-    }, res => res.reloaded ? "Группа сохранена и применена" : "Группа сохранена");
+
+  function addQuickRule() {
+    const lines = quickAddInput.value.split(/[\r\n]+/).map(parseRuleLine).filter(Boolean);
+    if (!lines.length) return;
+    for (const entry of lines) {
+      const dup = rules.some(r => r.kind === entry.kind && r.value.toLowerCase() === entry.value.toLowerCase());
+      if (!dup) rules.unshift(entry);
+    }
+    quickAddInput.value = "";
+    renderList();
+  }
+
+  quickAddInput.addEventListener("keydown", e => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addQuickRule();
+    }
   });
+  searchInput.addEventListener("input", () => {
+    searchQuery = searchInput.value.trim().toLowerCase();
+    renderList();
+  });
+
+  function renderList() {
+    const filtered = searchQuery
+      ? rules.filter(r => `${r.kind} ${r.value} ${r.extra || ""}`.toLowerCase().includes(searchQuery))
+      : rules;
+    countEl.textContent = searchQuery
+      ? `Показано ${filtered.length} из ${rules.length}`
+      : pluralRu(rules.length, "правило", "правила", "правил");
+    listEl.replaceChildren();
+    if (!filtered.length) {
+      listEl.append(element("div", searchQuery ? "Ничего не найдено" : "В группе пока нет правил — добавьте домен выше", "rg-editor-empty"));
+      return;
+    }
+    for (const r of filtered) {
+      const row = children(element("div", undefined, "rg-editor-row"),
+        element("span", r.extra ? `${r.value} · ${r.extra}` : r.value, "rg-editor-val"),
+        element("span", shortKind(r.kind), "rg-editor-kind"),
+        button("×", () => {
+          rules = rules.filter(item => item !== r);
+          renderList();
+        }, "icon rg-editor-del"));
+      listEl.append(row);
+    }
+  }
+
+  const closeBtn = button("×", () => { dlg.close(); dlg.remove(); }, "icon");
+  const head = children(element("div", undefined, "rg-editor-head"),
+    element("h3", existing ? `Группа «${existing.name}»` : "Новая группа правил"),
+    closeBtn);
+
+  const metaRow = children(element("div", undefined, "rg-editor-meta"),
+    children(element("label", undefined, "dialog-field"), element("span", "Название"), nameInput),
+    children(element("label", undefined, "dialog-field"), element("span", "Маршрут"), policySel));
+
+  const iconRow = children(element("div", undefined, "rg-editor-icon-row"),
+    element("span", "Иконка", "muted"),
+    iconSel);
+
+  const quickBar = children(element("div", undefined, "rg-editor-toolbar"),
+    quickAddInput,
+    button("+ Добавить", addQuickRule));
+
+  const searchBar = children(element("div", undefined, "rg-editor-search-row"),
+    searchInput,
+    countEl);
+
+  const saveBtn = button("Сохранить", async () => {
+    const trimmedName = nameInput.value.trim();
+    if (!trimmedName) {
+      errEl.textContent = "Укажите название группы";
+      errEl.hidden = false;
+      return;
+    }
+    saveBtn.disabled = true;
+    errEl.hidden = true;
+    try {
+      await act({
+        action: "save-rule-group",
+        ruleGroup: {
+          original: existing ? existing.name : "",
+          name: trimmedName,
+          policy: policySel.value,
+          enabled: existing ? existing.enabled : true,
+          icon: iconSel.value,
+          rules
+        }
+      }, res => res.reloaded ? "Группа сохранена и применена" : "Группа сохранена");
+      dlg.close();
+      dlg.remove();
+    } catch (err) {
+      errEl.textContent = err?.message || "Ошибка сохранения";
+      errEl.hidden = false;
+      saveBtn.disabled = false;
+    }
+  }, "primary");
+
+  const foot = children(element("div", undefined, "rg-editor-foot"),
+    button("Отмена", () => { dlg.close(); dlg.remove(); }),
+    saveBtn);
+
+  dlg.append(children(element("div", undefined, "rg-editor-shell"),
+    head, metaRow, iconRow, quickBar, searchBar, listEl, errEl, foot));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  renderList();
+  dlg.showModal();
 }
 
 function manualRuleDialog(targetGroup) {
@@ -286,18 +392,13 @@ function routing() {
   const groups = model.ruleGroups || model.settings?.routing?.groups || [];
   const diagram = buildRoutingDiagram(groups);
   const groupNodes = groups.map(g => {
-    const isOpen = expandedRuleGroups.has(g.name);
     const card = element("div", undefined, "rg-card" + (g.enabled ? "" : " disabled"));
     const title = children(element("div", undefined, "rg-title"),
-      element("span", isOpen ? "▾" : "▸", "rg-chev"),
       groupIconSvg(resolveGroupIconKey(g)),
       element("span", g.name),
       element("span", pluralRu((g.rules || []).length, "правило", "правила", "правил"), "rg-count"));
-    title.addEventListener("click", () => {
-      if (isOpen) expandedRuleGroups.delete(g.name);
-      else expandedRuleGroups.add(g.name);
-      render();
-    });
+    title.title = "Открыть домены и правила группы";
+    title.addEventListener("click", () => ruleGroupDialog(g));
     const polSel = select(policyOptions(), g.policy, value => run({
       action: "save-rule-group",
       ruleGroup: {original: g.name, name: g.name, policy: value, enabled: g.enabled, icon: g.icon, rules: g.rules}
@@ -329,26 +430,6 @@ function routing() {
       delGroupBtn,
       toggle);
     card.append(children(element("div", undefined, "rg-head"), title, actions));
-    if (isOpen) {
-      const list = element("div", undefined, "rg-rules");
-      if (!(g.rules || []).length) {
-        list.append(element("small", "В группе пока нет правил. Нажмите «+ Правило» или добавьте домены из логов.", "muted"));
-      }
-      for (const r of g.rules || []) {
-        const text = r.extra ? `${r.kind},${r.value},${r.extra}` : `${r.kind},${r.value}`;
-        const row = children(element("div", undefined, "rg-rule-row"),
-          element("span", text, "rg-rule-code"),
-          button("×", () => {
-            const nextRules = (g.rules || []).filter(item => item !== r);
-            run({
-              action: "save-rule-group",
-              ruleGroup: {original: g.name, name: g.name, policy: g.policy, enabled: g.enabled, icon: g.icon, rules: nextRules}
-            }, "Правило удалено из группы");
-          }, "icon"));
-        list.append(row);
-      }
-      card.append(list);
-    }
     return card;
   });
 

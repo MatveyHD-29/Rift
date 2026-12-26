@@ -126,6 +126,27 @@ func fetchSubscriptionProfiles(ctx context.Context, subURL, proxyAddr string) ([
 	return bestProfiles, bestHeaders, nil
 }
 
+func parseProfileTitle(headers http.Header) string {
+	if headers == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(headers.Get("Profile-Title"))
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(raw), "base64:") {
+		encoded := strings.TrimSpace(raw[len("base64:"):])
+		if decoded, err := decodeBase64(encoded); err == nil {
+			raw = string(decoded)
+		}
+	}
+	raw = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(raw, "\r", ""), "\n", " "))
+	if len(raw) > 80 {
+		raw = string([]rune(raw)[:80])
+	}
+	return raw
+}
+
 func (app *application) autoRefreshLoop(stop <-chan struct{}) {
 	loopCtx, loopCancel := context.WithCancel(context.Background())
 	go func() {

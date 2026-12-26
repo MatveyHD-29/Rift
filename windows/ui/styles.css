@@ -1157,6 +1157,192 @@ textarea { width: 100%; min-height: 120px; resize: vertical; font: 12px/1.5 var(
   justify-content: flex-end;
   padding-top: 4px;
 }
+.sub-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 4px 8px;
+}
+.sub-usage-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+.sub-usage-expire.warn { color: var(--warn); }
+.sub-usage-expire.danger { color: var(--error); }
+.sub-usage-track {
+  width: 100%;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  overflow: hidden;
+}
+.sub-usage-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent-dot);
+}
+.sub-usage-fill.warn { background: var(--warn); }
+.sub-usage-fill.danger { background: var(--error); }
+
+.smart-import-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.smart-import-input {
+  min-height: 112px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: vertical;
+}
+.smart-import-badge {
+  font-size: 12px;
+  color: var(--ink-muted);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  border: 1px solid var(--line-subtle);
+}
+.smart-import-badge.detected {
+  color: var(--ink-primary);
+  border-color: var(--line-control-hover);
+}
+.smart-import-toggle {
+  align-self: flex-start;
+  background: transparent !important;
+  border: none !important;
+  padding: 2px 0 !important;
+  height: auto !important;
+  font-size: 12.5px;
+  color: var(--ink-muted) !important;
+}
+.smart-import-toggle:hover {
+  color: var(--ink-primary) !important;
+}
+
+.rg-editor-dialog {
+  width: min(700px, calc(100vw - 40px));
+  height: min(80vh, 660px);
+  padding: 0;
+  border-radius: var(--radius-panel);
+  background: var(--surface-panel);
+  border: 1px solid var(--line-card);
+  box-shadow: var(--shadow-dialog);
+}
+.rg-editor-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  padding: 20px 24px;
+}
+.rg-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rg-editor-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+.rg-editor-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.rg-editor-icon-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12.5px;
+}
+.rg-editor-toolbar {
+  display: flex;
+  gap: 8px;
+}
+.rg-editor-toolbar input {
+  flex: 1;
+}
+.rg-editor-search-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.rg-editor-search-row input {
+  flex: 1;
+}
+.rg-editor-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+.rg-editor-list {
+  flex: 1;
+  min-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-radius: var(--radius-card);
+  background: var(--ground-page);
+  border: 1px solid var(--line-subtle);
+}
+.rg-editor-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  border: 1px solid var(--line-subtle);
+}
+.rg-editor-val {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--ink-primary);
+}
+.rg-editor-kind {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+.rg-editor-del {
+  width: 26px !important;
+  height: 26px !important;
+  flex-shrink: 0;
+}
+.rg-editor-empty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+.rg-editor-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
 
 .segmented-control {
   display: inline-flex;

@@ -172,10 +172,10 @@ class AppRepository(private val context: Context) {
         val cleanUrl = url.trim()
         require(cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) { "Нужна корректная ссылка HTTP/HTTPS" }
         val hostName = runCatching { URL(cleanUrl).host }.getOrDefault("Подписка")
-        val sub = Subscription(name = name.trim().ifEmpty { hostName }, url = cleanUrl)
-        val (parsed, usage) = fetchSubscriptionProfiles(cleanUrl)
+        val (parsed, usage, title) = fetchSubscriptionProfiles(cleanUrl)
         if (parsed.isEmpty()) error("В подписке не найдено поддерживаемых серверов")
-        val stamped = sub.copy(updated = Instant.now().toString(), usage = usage)
+        val resolvedName = name.trim().ifEmpty { title.ifEmpty { hostName } }
+        val stamped = Subscription(name = resolvedName, url = cleanUrl, updated = Instant.now().toString(), usage = usage)
         val tagged = parsed.map { it.copy(source = stamped.id, originalName = it.name) }
         update { s ->
             val merged = s.profiles + tagged
@@ -190,7 +190,7 @@ class AppRepository(private val context: Context) {
 
     suspend fun refreshSubscription(subId: String): Pair<String, Int> = withContext(Dispatchers.IO) {
         val sub = _state.value.subscriptions.find { it.id == subId } ?: error("Подписка не найдена")
-        val (parsed, usage) = fetchSubscriptionProfiles(sub.url)
+        val (parsed, usage, _) = fetchSubscriptionProfiles(sub.url)
         if (parsed.isEmpty()) error("В подписке не найдено поддерживаемых серверов")
 
         update { s ->
@@ -402,21 +402,21 @@ class AppRepository(private val context: Context) {
             p.name.contains("Обновите подписку", ignoreCase = true)
     }
 
-    private suspend fun fetchSubscriptionProfiles(urlStr: String): Pair<List<Profile>, String> {
+    private suspend fun fetchSubscriptionProfiles(urlStr: String): Triple<List<Profile>, String, String> {
         val agents = listOf("Happ/2.5.0", "HiddifyNext/2.5.7", "v2rayNG/1.9.16", "Shadowrocket/2100")
-        var fallback: Pair<List<Profile>, String>? = null
+        var fallback: Triple<List<Profile>, String, String>? = null
         var lastError: Throwable? = null
         for (ua in agents) {
             currentCoroutineContext().ensureActive()
             try {
-                val (body, usage) = fetchUrl(urlStr, ua)
+                val (body, usage, title) = fetchUrl(urlStr, ua)
                 val (parsed, _) = ProfileParser.parseMany(body)
                 if (parsed.isNotEmpty()) {
                     val real = parsed.filterNot { isDummyProfile(it) }
                     if (real.isNotEmpty()) {
-                        return real to usage
+                        return Triple(real, usage, title)
                     }
-                    if (fallback == null) fallback = parsed to usage
+                    if (fallback == null) fallback = Triple(parsed, usage, title)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -428,7 +428,21 @@ class AppRepository(private val context: Context) {
         throw lastError ?: IllegalStateException("В подписке не найдено поддерживаемых серверов")
     }
 
-    private fun fetchUrl(urlStr: String, userAgent: String = "HiddifyNext/2.5.7"): Pair<String, String> {
+    private fun decodeProfileTitle(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ""
+        val decoded = if (trimmed.startsWith("base64:", ignoreCase = true)) {
+            val b64 = trimmed.substring(7).trim()
+            runCatching {
+                String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            }.getOrDefault(trimmed)
+        } else {
+            trimmed
+        }
+        return decoded.replace("\r", "").replace("\n", " ").trim().take(80)
+    }
+
+    private fun fetchUrl(urlStr: String, userAgent: String = "HiddifyNext/2.5.7"): Triple<String, String, String> {
         val hwid = deviceHwid()
         val model = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifEmpty { "Android" }
         val osVer = Build.VERSION.RELEASE?.ifBlank { "14" } ?: "14"
@@ -459,7 +473,8 @@ class AppRepository(private val context: Context) {
                 }
                 val body = GeoIpStore.readLimitedUtf8(conn.inputStream, 8 * 1024 * 1024)
                 val usage = conn.getHeaderField("Subscription-Userinfo") ?: ""
-                return body to usage
+                val title = decodeProfileTitle(conn.getHeaderField("Profile-Title"))
+                return Triple(body, usage, title)
             } finally {
                 conn.disconnect()
             }

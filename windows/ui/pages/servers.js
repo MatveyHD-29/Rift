@@ -263,59 +263,106 @@ async function refreshSubscription(sub) {
   }
 }
 
-function addProfile() {
-  const kind = select({links:"Ссылки или JSON конфиг", subscription:"Подписка", manual:"Вручную"}, "links");
-  const content = element("div");
-  let submit;
-  const pasteBtn = button("Вставить из буфера обмена", async () => {
-    try {
-      const clip = (await navigator.clipboard.readText()).trim();
-      if (!clip) {
-        notify("Буфер обмена пуст", true, true);
-        return;
-      }
-      const looksLikeSub = /^https?:\/\//i.test(clip) && !clip.includes("@") && !clip.includes("\n");
-      if (looksLikeSub) {
-        kind.value = "subscription";
-        fields();
-        const urlInput = content.querySelector("input[type='password'], input[type='text']:last-of-type");
-        if (urlInput) urlInput.value = clip;
-        notify("URL подписки вставлен из буфера", false, true);
-      } else {
-        kind.value = "links";
-        fields();
-        const ta = content.querySelector("textarea");
-        if (ta) ta.value = clip;
-        notify(clip.startsWith("{") || clip.startsWith("[") ? "JSON конфиг вставлен из буфера" : "Ссылка вставлена из буфера", false, true);
-      }
-    } catch {
-      notify("Нет доступа к буферу обмена — вставьте вручную (Ctrl+V)", true, true);
+function detectSmartImport(raw) {
+  const text = (raw || "").trim();
+  if (!text) return {kind: "empty", label: "Вставьте ссылку подписки, прокси или JSON"};
+  if (text.startsWith("{") || text.startsWith("[")) {
+    return {kind: "json", label: "Распознано: JSON-конфиг sing-box"};
+  }
+  const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (lines.length === 1 && /^https?:\/\//i.test(lines[0]) && !lines[0].includes("@")) {
+    return {kind: "subscription", label: "Распознано: Подписка (название и серверы подтянутся автоматически)"};
+  }
+  const protoRe = /^(naive\+https|naive\+quic|naive|vless|vmess|trojan|ss|shadowsocks|hy2|hysteria2|tuic|anytls|socks5|socks|http|https|wg|wireguard):\/\//i;
+  const protoLines = lines.filter(l => protoRe.test(l));
+  if (protoLines.length > 0) {
+    return {kind: "links", count: protoLines.length, label: `Распознано: ${pluralRu(protoLines.length, "сервер", "сервера", "серверов")}`};
+  }
+  return {kind: "links", count: lines.length, label: "Будет разобрано как список серверов или base64"};
+}
+
+async function readNativeClipboard() {
+  try {
+    const res = await api("/api/action", {action: "read-clipboard"}, 3000);
+    if (res && typeof res.text === "string" && res.text.trim()) {
+      return res.text.trim();
     }
+  } catch {}
+  try {
+    const t = await navigator.clipboard.readText();
+    if (t && t.trim()) return t.trim();
+  } catch {}
+  return "";
+}
+
+function addProfile() {
+  let manualMode = false;
+  let manualSubmit = null;
+  const content = element("div", undefined, "smart-import-wrap");
+
+  const ta = element("textarea", undefined, "smart-import-input");
+  ta.rows = 5;
+  ta.placeholder = "https://… (подписка)\nnaive+https://… · vless://… · hy2://…\nили JSON-конфиг sing-box";
+
+  const badge = element("div", "Вставьте ссылку подписки, прокси или JSON", "smart-import-badge");
+  const subNameInput = input("text", "Возьмётся с сервера (необязательно)");
+  const subNameWrap = children(element("label", undefined, "dialog-field"), element("span", "Название подписки"), subNameInput);
+  subNameWrap.hidden = true;
+
+  const updateDetection = () => {
+    const info = detectSmartImport(ta.value);
+    badge.textContent = info.label;
+    badge.className = "smart-import-badge" + (info.kind !== "empty" ? " detected" : "");
+    subNameWrap.hidden = info.kind !== "subscription";
+  };
+  ta.addEventListener("input", updateDetection);
+
+  const pasteBtn = button("Вставить из буфера обмена", async () => {
+    const clip = await readNativeClipboard();
+    if (!clip) {
+      notify("Буфер обмена пуст", true, true);
+      return;
+    }
+    ta.value = clip;
+    updateDetection();
+    const info = detectSmartImport(clip);
+    notify(info.label, false, true);
   });
   pasteBtn.style.width = "100%";
 
-  function fields() {
-    const name = input("text", "Необязательно");
-    const address = input("password", "https://…");
-    const links = element("textarea");
-    links.placeholder = "vless://, anytls://, hy2://, socks5:// или sing-box JSON…";
-    const field = (label, node) => children(element("label", undefined, "dialog-field"), element("span", label), node);
-    if (kind.value === "links") {
-      content.replaceChildren(field("Ссылки (по одной на строку) или JSON конфиг", links));
-      submit = () => act({action:"profiles",text:links.value}, result =>
-        `Добавлено: ${result.imported}. Пропущено: ${result.rejected}.`);
-    } else if (kind.value === "manual") {
-      submit = serverForm(content);
+  const modeSwitchBtn = button("Настроить сервер вручную", () => {
+    manualMode = !manualMode;
+    renderMode();
+  }, "smart-import-toggle");
+
+  function renderMode() {
+    if (manualMode) {
+      modeSwitchBtn.textContent = "← Быстрый импорт по ссылке / JSON";
+      const manualBox = element("div");
+      manualSubmit = serverForm(manualBox);
+      content.replaceChildren(manualBox, modeSwitchBtn);
     } else {
-      content.replaceChildren(field("Название",name),field("Ссылка подписки",address));
-      submit = () => act({action:"subscription",name:name.value,value:address.value},"Подписка добавлена");
+      modeSwitchBtn.textContent = "Настроить сервер вручную";
+      manualSubmit = null;
+      content.replaceChildren(pasteBtn, ta, badge, subNameWrap, modeSwitchBtn);
+      updateDetection();
     }
   }
-  kind.onchange = fields;
-  fields();
-  dialog("Добавить серверы", [["Источник", kind]], () => submit(), "Добавить");
-  $("modal-fields").prepend(pasteBtn);
-  $("modal-fields").append(content);
+
+  renderMode();
+  dialog("Добавить серверы", [], () => {
+    if (manualMode && manualSubmit) return manualSubmit();
+    const raw = ta.value.trim();
+    if (!raw) throw new Error("Вставьте ссылку подписки, конфиг или JSON");
+    const info = detectSmartImport(raw);
+    if (info.kind === "subscription") {
+      return act({action: "subscription", name: subNameInput.value.trim(), value: raw},
+        res => `Подписка «${res.name || "Подписка"}» добавлена · серверов: ${res.count ?? 0}`);
+    }
+    return act({action: "profiles", text: raw}, result =>
+      `Добавлено: ${result.imported}. Пропущено: ${result.rejected}.`);
+  }, "Добавить");
+  $("modal-fields").replaceChildren(content);
 }
 
 function renameServerDialog(p) {
@@ -531,6 +578,77 @@ async function pingServerList(items) {
     window.RouteGlobe.update(buildGlobePayload(activeProfileObj(), Boolean(current.running)));
   }
   if (page === "home") syncShell();
+}
+
+function parseSubUsage(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const map = {};
+  for (const part of raw.split(/[;,\s]+/)) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const k = part.slice(0, eq).trim().toLowerCase();
+    const v = Number(part.slice(eq + 1).trim());
+    if (Number.isFinite(v) && v >= 0) map[k] = v;
+  }
+  const upload = map.upload || 0;
+  const download = map.download || 0;
+  const total = map.total || 0;
+  const expire = map.expire || 0;
+  if (upload === 0 && download === 0 && total === 0 && expire === 0) return null;
+  return {used: upload + download, total, expire};
+}
+
+function fmtSubTraffic(bytes) {
+  if (bytes >= 1024 ** 4) return (bytes / (1024 ** 4)).toFixed(2).replace(".", ",") + " ТБ";
+  if (bytes >= 1024 ** 3) return (bytes / (1024 ** 3)).toFixed(1).replace(".", ",") + " ГБ";
+  if (bytes >= 1024 ** 2) return (bytes / (1024 ** 2)).toFixed(0) + " МБ";
+  return Math.max(0, Math.round(bytes / 1024)) + " КБ";
+}
+
+function renderSubUsageBar(raw) {
+  const u = parseSubUsage(raw);
+  if (!u) return null;
+  let trafficText = "";
+  let pct = -1;
+  let barClass = "";
+  if (u.total > 0) {
+    pct = Math.min(100, Math.max(0, Math.round((u.used / u.total) * 100)));
+    trafficText = `${fmtSubTraffic(u.used)} / ${fmtSubTraffic(u.total)}`;
+    if (pct >= 95) barClass = " danger";
+    else if (pct >= 80) barClass = " warn";
+  } else if (u.used > 0) {
+    trafficText = `${fmtSubTraffic(u.used)} · безлимит`;
+  }
+  let expireText = "";
+  let expireClass = "";
+  if (u.expire > 0) {
+    const expMs = u.expire * 1000;
+    const d = new Date(expMs);
+    const dd = String(d.getDate()).padStart(2, "0");
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const yyyy = d.getFullYear();
+    const diffDays = Math.ceil((expMs - Date.now()) / 86400000);
+    if (diffDays <= 0) {
+      expireText = `Истекла ${dd}.${mm}.${yyyy}`;
+      expireClass = " danger";
+    } else if (diffDays <= 3) {
+      expireText = `До ${dd}.${mm}.${yyyy} (${diffDays} дн.)`;
+      expireClass = " warn";
+    } else {
+      expireText = `До ${dd}.${mm}.${yyyy}`;
+    }
+  }
+  const metaRow = children(element("div", undefined, "sub-usage-meta"),
+    element("span", trafficText, "sub-usage-traffic"),
+    element("span", expireText, "sub-usage-expire" + expireClass)
+  );
+  const wrap = children(element("div", undefined, "sub-usage"), metaRow);
+  if (pct >= 0) {
+    const fill = element("div", undefined, "sub-usage-fill" + barClass);
+    fill.style.width = `${pct}%`;
+    wrap.append(children(element("div", undefined, "sub-usage-track"), fill));
+  }
+  return wrap;
 }
 
 function srvLineIcon(kind) {
@@ -751,6 +869,8 @@ function renderRightSidebar(targetEl) {
       children(element("div", undefined, "server-sec-actions"), pingSubBtn, renameSubBtn, refreshBtn, rmSubBtn));
     const sec = element("section", undefined, "server-section");
     sec.append(secHead);
+    const usageBar = renderSubUsageBar(sub.usage);
+    if (usageBar) sec.append(usageBar);
     subSectionEls.set(sub.id, sec);
     let animateCleanup = false;
     let triggerScramble = false;
