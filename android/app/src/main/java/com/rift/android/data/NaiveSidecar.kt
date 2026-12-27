@@ -18,6 +18,11 @@ class NaiveSidecar(private val prefix: String) {
     private val processes = mutableListOf<Process>()
     private val configFiles = mutableListOf<File>()
 
+    private companion object {
+        val SAFE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{1,64}$")
+        val SAFE_HOST_REGEX = Regex("^[a-zA-Z0-9._:\\[\\]-]{1,253}$")
+    }
+
     fun startForProfiles(
         context: Context,
         profiles: List<Profile>,
@@ -35,9 +40,12 @@ class NaiveSidecar(private val prefix: String) {
             val ob = runCatching { JSONObject(p.outboundJson) }.getOrNull() ?: continue
             if (!ob.optString("type").equals("naive", ignoreCase = true)) continue
 
+            val safeId = p.id.replace(Regex("[^a-zA-Z0-9_-]"), "").take(64)
+            if (safeId.isEmpty() || !SAFE_ID_REGEX.matches(safeId)) continue
+
             val server = ob.optString("server").trim()
             val port = ob.optInt("server_port", 443).coerceIn(1, 65535)
-            if (server.isEmpty()) continue
+            if (server.isEmpty() || !SAFE_HOST_REGEX.matches(server) || server.startsWith("-")) continue
 
             val localPort = runCatching { ServerSocket(0).use { it.localPort } }.getOrNull() ?: continue
             val user = ob.optString("username")
@@ -45,7 +53,8 @@ class NaiveSidecar(private val prefix: String) {
             val quic = ob.optBoolean("quic", false)
             val scheme = if (quic) "quic" else "https"
 
-            val sni = ob.optJSONObject("tls")?.optString("server_name")?.trim().orEmpty()
+            val rawSni = ob.optJSONObject("tls")?.optString("server_name")?.trim().orEmpty()
+            val sni = if (rawSni.isNotEmpty() && SAFE_HOST_REGEX.matches(rawSni) && !rawSni.startsWith("-")) rawSni else ""
             val targetHost = if (sni.isNotEmpty() && !sni.equals(server, ignoreCase = true)) sni else server
             val hostBracketed = if (targetHost.contains(":") && !targetHost.startsWith("[")) "[$targetHost]" else targetHost
 
@@ -82,7 +91,7 @@ class NaiveSidecar(private val prefix: String) {
                 if (sb.isNotEmpty()) cfg.put("extra-headers", sb.toString())
             }
 
-            val cfgFile = File(context.filesDir, "naive-$prefix-${p.id}.json")
+            val cfgFile = File(context.filesDir, "naive-$prefix-$safeId.json")
             runCatching { cfgFile.writeText(cfg.toString()) }.onFailure { continue }
 
             val pb = ProcessBuilder(naiveBin.absolutePath, cfgFile.absolutePath)

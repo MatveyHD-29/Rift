@@ -38,6 +38,16 @@ type taskbarList3 struct {
 	ptr uintptr
 }
 
+func readCOMVtable(objPtr uintptr) [20]uintptr {
+	var vtblPtr uintptr
+	rtlMoveMemoryProc.Call(uintptr(unsafe.Pointer(&vtblPtr)), objPtr, unsafe.Sizeof(vtblPtr))
+	var vtbl [20]uintptr
+	if vtblPtr != 0 {
+		rtlMoveMemoryProc.Call(uintptr(unsafe.Pointer(&vtbl[0])), vtblPtr, unsafe.Sizeof(vtbl))
+	}
+	return vtbl
+}
+
 func newTaskbarList3() *taskbarList3 {
 	const clsctxInprocServer = 0x1
 	var ptr uintptr
@@ -53,7 +63,11 @@ func newTaskbarList3() *taskbarList3 {
 	}
 	t := &taskbarList3{ptr: ptr}
 	// ITaskbarList::HrInit is vtable slot 3
-	vtbl := *(*[20]uintptr)(unsafe.Pointer(*(*uintptr)(unsafe.Pointer(ptr))))
+	vtbl := readCOMVtable(ptr)
+	if vtbl[3] == 0 {
+		t.release()
+		return nil
+	}
 	hrInit, _, _ := syscall.SyscallN(vtbl[3], ptr)
 	if int32(hrInit) < 0 {
 		t.release()
@@ -71,7 +85,10 @@ func (t *taskbarList3) setOverlayIcon(hwnd, hIcon uintptr, desc string) bool {
 		descPtr, _ = syscall.UTF16PtrFromString(desc)
 	}
 	// ITaskbarList3::SetOverlayIcon is vtable slot 18
-	vtbl := *(*[20]uintptr)(unsafe.Pointer(*(*uintptr)(unsafe.Pointer(t.ptr))))
+	vtbl := readCOMVtable(t.ptr)
+	if vtbl[18] == 0 {
+		return false
+	}
 	hr, _, _ := syscall.SyscallN(vtbl[18], t.ptr, hwnd, hIcon, uintptr(unsafe.Pointer(descPtr)))
 	return int32(hr) >= 0
 }
@@ -81,8 +98,10 @@ func (t *taskbarList3) release() {
 		return
 	}
 	// IUnknown::Release is vtable slot 2
-	vtbl := *(*[4]uintptr)(unsafe.Pointer(*(*uintptr)(unsafe.Pointer(t.ptr))))
-	_, _, _ = syscall.SyscallN(vtbl[2], t.ptr)
+	vtbl := readCOMVtable(t.ptr)
+	if vtbl[2] != 0 {
+		_, _, _ = syscall.SyscallN(vtbl[2], t.ptr)
+	}
 	t.ptr = 0
 }
 

@@ -32,6 +32,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -89,6 +90,7 @@ internal fun PillBtn(
     p: RpPalette,
     text: String,
     primary: Boolean = false,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -96,10 +98,12 @@ internal fun PillBtn(
     val shape = RoundedCornerShape(RiftRadius.Pill)
     Surface(
         onClick = {
+            if (!enabled) return@Surface
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onClick()
         },
-        modifier = modifier,
+        enabled = enabled,
+        modifier = modifier.graphicsLayer { alpha = if (enabled) 1f else 0.5f },
         shape = shape,
         color = if (primary) p.controlBg else p.card,
         border = BorderStroke(1.dp, if (primary) p.controlBg else p.lineStrong)
@@ -132,7 +136,11 @@ internal fun RpDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            modifier = Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .imePadding(),
             shape = RoundedCornerShape(RiftRadius.Panel),
             color = p.card,
             border = BorderStroke(1.dp, p.lineStrong),
@@ -147,12 +155,24 @@ internal fun RpDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(title, fontWeight = FontWeight.Medium, fontSize = 16.sp, color = p.ink)
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Закрыть", tint = p.muted, modifier = Modifier.size(18.dp))
+                    Text(
+                        title,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 16.sp,
+                        color = p.ink,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Закрыть", tint = p.secondary, modifier = Modifier.size(18.dp))
                     }
                 }
-                content()
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    content()
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -164,6 +184,14 @@ internal fun RpDialog(
             }
         }
     }
+}
+
+internal fun policyDisplayLabel(policy: String): String = when (policy.trim().uppercase()) {
+    "DIRECT" -> "Напрямую (DIRECT)"
+    "PROXY" -> "Через VPN (PROXY)"
+    "REJECT" -> "Блокировать (REJECT)"
+    "REJECT-DROP" -> "Блокировать (REJECT)"
+    else -> policy
 }
 
 @Composable

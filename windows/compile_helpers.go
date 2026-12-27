@@ -103,14 +103,6 @@ func rulesUseProcess(rules []object) bool {
 	return false
 }
 
-func isBuiltinPolicy(p string) bool {
-	switch strings.ToUpper(strings.TrimSpace(p)) {
-	case "DIRECT", "PROXY", "REJECT", "REJECT-DROP":
-		return true
-	}
-	return false
-}
-
 func clone(src object) object {
 	out := make(object, len(src))
 	for k, v := range src {

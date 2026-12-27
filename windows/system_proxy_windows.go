@@ -40,6 +40,7 @@ type proxyRegStore interface {
 
 type winProxyRegStore struct {
 	key syscall.Handle
+	dir string
 }
 
 func (s *winProxyRegStore) read(name string) (proxyValue, error) {
@@ -50,7 +51,7 @@ func (s *winProxyRegStore) write(name string, value proxyValue) error {
 	return writeProxyValue(s.key, name, value)
 }
 
-func (s *winProxyRegStore) setRunOnce(enabled bool) { setProxyRecoveryRunOnce(enabled) }
+func (s *winProxyRegStore) setRunOnce(enabled bool) { setProxyRecoveryRunOnce(s.dir, enabled) }
 func (s *winProxyRegStore) notifyChange()           { notifyProxyChange() }
 
 func regStringValue(text string) proxyValue {
@@ -62,7 +63,7 @@ func regStringValue(text string) proxyValue {
 	return proxyValue{syscall.REG_SZ, data}
 }
 
-const defaultProxyOverride = "localhost;127.*;10.*;172.16.*;192.168.*;<local>"
+const defaultProxyOverride = "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;169.254.*;192.168.*;<local>"
 
 func proxySettings() (syscall.Handle, error) {
 	path, _ := syscall.UTF16PtrFromString(`Software\Microsoft\Windows\CurrentVersion\Internet Settings`)
@@ -118,7 +119,7 @@ func activateSystemProxy(dir, endpoint string) (func(), error) {
 		return nil, err
 	}
 	defer syscall.RegCloseKey(key)
-	store := &winProxyRegStore{key: key}
+	store := &winProxyRegStore{key: key, dir: dir}
 	if err := activateSystemProxyWithStore(dir, endpoint, store); err != nil {
 		return nil, err
 	}
@@ -180,7 +181,7 @@ func recoverSystemProxy(dir string) error {
 		return err
 	}
 	defer syscall.RegCloseKey(key)
-	return recoverSystemProxyWithStore(dir, &winProxyRegStore{key: key})
+	return recoverSystemProxyWithStore(dir, &winProxyRegStore{key: key, dir: dir})
 }
 
 func recoverSystemProxyWithStore(dir string, store proxyRegStore) error {
@@ -223,7 +224,7 @@ func recoverSystemProxyWithStore(dir string, store proxyRegStore) error {
 	return os.Remove(path)
 }
 
-func setProxyRecoveryRunOnce(enabled bool) {
+func setProxyRecoveryRunOnce(dir string, enabled bool) {
 	path, _ := syscall.UTF16PtrFromString(`Software\Microsoft\Windows\CurrentVersion\RunOnce`)
 	var key syscall.Handle
 	if err := syscall.RegOpenKeyEx(syscall.HKEY_CURRENT_USER, path, 0, syscall.KEY_SET_VALUE, &key); err != nil {
@@ -239,7 +240,11 @@ func setProxyRecoveryRunOnce(enabled bool) {
 	if err != nil {
 		return
 	}
-	val := regStringValue(`"` + exe + `" -recover-proxy`)
+	cmdStr := `"` + exe + `" -recover-proxy`
+	if dir != "" {
+		cmdStr += ` -data "` + dir + `"`
+	}
+	val := regStringValue(cmdStr)
 	_, _, _ = setProxyValue.Call(
 		uintptr(key),
 		uintptr(unsafe.Pointer(field)),

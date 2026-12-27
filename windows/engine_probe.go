@@ -170,7 +170,10 @@ func (app *application) startProbeOnlyEngine(ctx context.Context, s state) (*eng
 			return nil, fmt.Errorf("пробное ядро не ответило")
 		case <-ticker.C:
 			var version object
-			if e.call(ctx, "/version", &version) == nil {
+			vCtx, vCancel := context.WithTimeout(ctx, time.Second)
+			vErr := e.call(vCtx, "/version", &version)
+			vCancel()
+			if vErr == nil {
 				return e, nil
 			}
 		}

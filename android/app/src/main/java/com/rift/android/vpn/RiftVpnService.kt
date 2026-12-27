@@ -58,6 +58,12 @@ class RiftVpnService : VpnService() {
         val runtime: StateFlow<RuntimeState> = _runtime.asStateFlow()
         private val uiVisible = AtomicBoolean(false)
         @Volatile private var activeInstance: RiftVpnService? = null
+        @Volatile var activeProxyPort: Int = 0
+            private set
+        @Volatile var activeProxyUser: String = ""
+            private set
+        @Volatile var activeProxyPass: String = ""
+            private set
 
         fun toggleOrRequestPermission(context: Context, onNeedPermission: (Intent) -> Unit) {
             val rt = runtime.value
@@ -228,9 +234,9 @@ class RiftVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    private fun launchStartVpn() {
+    private fun launchStartVpn(isReconnect: Boolean = false) {
         startJob?.cancel()
-        startJob = scope.launch { startVpn() }
+        startJob = scope.launch { startVpn(isReconnect) }
     }
 
     override fun onDestroy() {
@@ -258,8 +264,10 @@ class RiftVpnService : VpnService() {
         runCatching { RiftTileService.requestUpdate(applicationContext) }
     }
 
-    private suspend fun startVpn() = startMutex.withLock {
-        stopVpnInternal()
+    private suspend fun startVpn(isReconnect: Boolean = false) = startMutex.withLock {
+        // On network handover reconnect, keep tunInterface open (make-before-break) so Android
+        // cannot leak unencrypted packets onto the raw interface while sing-box restarts.
+        stopVpnInternal(keepTun = isReconnect)
         _runtime.value = RuntimeState(connecting = true)
         notifyExternalUi()
         try {
@@ -278,12 +286,12 @@ class RiftVpnService : VpnService() {
                 val proxyPort = freePort()
                 val apiPort = freePort()
                 val apiSecret = UUID.randomUUID().toString().replace("-", "")
+                val proxyUser = "rift-" + UUID.randomUUID().toString().replace("-", "").take(12)
+                val proxyPass = UUID.randomUUID().toString().replace("-", "")
                 clashApi.configure(apiPort, proxyPort, apiSecret)
 
                 val cacheDbFile = File(filesDir, "cache.db")
-                listOf("", "-wal", "-shm").forEach { runCatching { File(cacheDbFile.absolutePath + it).delete() } }
                 val cacheDb = cacheDbFile.absolutePath
-                val directDnsOk = withContext(Dispatchers.IO) { probeUdpDnsReachable("77.88.8.8", 53, 400) }
                 val naiveLocalPorts = withContext(Dispatchers.IO) {
                     naiveSidecar.startForProfiles(applicationContext, state.profiles) { line ->
                         synchronized(logLines) {
@@ -292,11 +300,24 @@ class RiftVpnService : VpnService() {
                         }
                     }
                 }
+                val compileWarnings = mutableListOf<String>()
                 val (configJson, compiledLabels) = SingBoxCompiler.compileSingBoxConfig(
                     state, proxyPort, apiPort, apiSecret, cacheDb,
-                    useLocalDirectFallback = !directDnsOk,
-                    naiveLocalPorts = naiveLocalPorts
+                    useLocalDirectFallback = true,
+                    naiveLocalPorts = naiveLocalPorts,
+                    warningsOut = compileWarnings,
+                    proxyUser = proxyUser,
+                    proxyPass = proxyPass
                 )
+                if (compileWarnings.isNotEmpty()) {
+                    synchronized(logLines) {
+                        for (w in compileWarnings) {
+                            android.util.Log.w("RiftVpnService", w)
+                            if (logLines.size >= 350) logLines.removeFirst()
+                            logLines.addLast(w)
+                        }
+                    }
+                }
                 routeLabels = compiledLabels
                 val configFile = File(filesDir, "sing-box-config.json")
                 configFile.writeText(configJson)
@@ -344,9 +365,13 @@ class RiftVpnService : VpnService() {
                     error("Ядро не запустилось: $tail")
                 }
 
-                if (state.activeProfileId.isNotBlank()) {
-                    var reachable = clashApi.measureProxyDelay("node-${state.activeProfileId}") > 0
-                    if (!reachable && state.fallbackProfileId.isNotBlank() && state.fallbackProfileId != state.activeProfileId) {
+                val selectedProfileId = state.profiles.find { it.id == state.activeProfileId }?.id
+                    ?: state.profiles.firstOrNull()?.id.orEmpty()
+                if (selectedProfileId.isNotBlank()) {
+                    var reachable = clashApi.measureProxyDelay("node-$selectedProfileId") > 0
+                    if (!reachable && state.fallbackProfileId.isNotBlank() && state.fallbackProfileId != selectedProfileId &&
+                        state.profiles.any { it.id == state.fallbackProfileId }
+                    ) {
                         reachable = clashApi.measureProxyDelay("node-${state.fallbackProfileId}") > 0
                     }
                     if (!reachable) {
@@ -354,36 +379,51 @@ class RiftVpnService : VpnService() {
                     }
                 }
 
-                val builder = Builder()
-                    .setSession("Rift")
-                    .setMtu(1400)
-                    .addAddress("10.10.10.2", 30)
-                    .addRoute("0.0.0.0", 0)
-                    .addAddress("fdfe:dcba:9876::1", 126)
-                    .addRoute("::", 0)
-                    .addDnsServer("1.1.1.1")
-                    .addDnsServer("8.8.8.8")
+                val existingTun = if (isReconnect) tunInterface?.takeIf { it.fileDescriptor.valid() } else null
+                val tun = if (existingTun != null) {
+                    existingTun
+                } else {
+                    val builder = Builder()
+                        .setSession("Rift")
+                        .setMtu(1400)
+                        .addAddress("10.10.10.2", 30)
+                        .addRoute("0.0.0.0", 0)
+                        .addAddress("fdfe:dcba:9876::1", 126)
+                        .addRoute("::", 0)
+                        .addDnsServer("10.10.10.1")
 
-                // Per-app split tunneling
-                when {
-                    state.appFilterMode == "only" && state.selectedApps.isNotEmpty() -> {
-                        for (pkg in state.selectedApps) {
-                            if (pkg != packageName) runCatching { builder.addAllowedApplication(pkg) }
+                    // Per-app split tunneling
+                    when {
+                        state.appFilterMode == "only" && state.selectedApps.isNotEmpty() -> {
+                            var allowedCount = 0
+                            for (pkg in state.selectedApps) {
+                                if (pkg != packageName && runCatching { builder.addAllowedApplication(pkg) }.isSuccess) {
+                                    allowedCount++
+                                }
+                            }
+                            if (allowedCount == 0) {
+                                runCatching { builder.addDisallowedApplication(packageName) }
+                            }
+                        }
+                        state.appFilterMode == "bypass" && state.selectedApps.isNotEmpty() -> {
+                            runCatching { builder.addDisallowedApplication(packageName) }
+                            for (pkg in state.selectedApps) {
+                                if (pkg != packageName) runCatching { builder.addDisallowedApplication(pkg) }
+                            }
+                        }
+                        else -> {
+                            runCatching { builder.addDisallowedApplication(packageName) }
                         }
                     }
-                    state.appFilterMode == "bypass" && state.selectedApps.isNotEmpty() -> {
-                        runCatching { builder.addDisallowedApplication(packageName) }
-                        for (pkg in state.selectedApps) {
-                            if (pkg != packageName) runCatching { builder.addDisallowedApplication(pkg) }
-                        }
+
+                    val freshTun = builder.establish() ?: error("Не удалось создать VPN-интерфейс")
+                    val prevTun = tunInterface
+                    tunInterface = freshTun
+                    if (prevTun != null && prevTun !== freshTun) {
+                        runCatching { prevTun.close() }
                     }
-                    else -> {
-                        runCatching { builder.addDisallowedApplication(packageName) }
-                    }
+                    freshTun
                 }
-
-                val tun = builder.establish() ?: error("Не удалось создать VPN-интерфейс")
-                tunInterface = tun
                 runCatching {
                     val cm = getSystemService(ConnectivityManager::class.java)
                     val curNet = cm?.activeNetwork
@@ -398,6 +438,8 @@ class RiftVpnService : VpnService() {
                     socks5:
                       port: $proxyPort
                       address: 127.0.0.1
+                      username: '$proxyUser'
+                      password: '$proxyPass'
                       udp: 'udp'
                     misc:
                       task-stack-size: 81920
@@ -408,6 +450,9 @@ class RiftVpnService : VpnService() {
                 )
                 TProxyService.TProxyStartService(tproxyConf.absolutePath, tun.fd)
                 tproxyStarted = true
+                activeProxyPort = proxyPort
+                activeProxyUser = proxyUser
+                activeProxyPass = proxyPass
 
                 registerNetworkWatcher()
                 val activeName = state.profiles.find { it.id == state.activeProfileId }?.name ?: "Rift"
@@ -446,7 +491,7 @@ class RiftVpnService : VpnService() {
             delay(2000L)
             if (_runtime.value.connected) {
                 // Launch on dedicated startJob so unregisterNetworkWatcher() cannot cancel it.
-                launchStartVpn()
+                launchStartVpn(isReconnect = true)
             }
         }
     }
@@ -724,7 +769,7 @@ class RiftVpnService : VpnService() {
         }
     }
 
-    private fun stopVpnInternal() {
+    private fun stopVpnInternal(keepTun: Boolean = false) {
         synchronized(stopLock) {
             unregisterNetworkWatcher()
             recordJob?.cancel()
@@ -745,8 +790,13 @@ class RiftVpnService : VpnService() {
                 tproxyStarted = false
                 runCatching { TProxyService.TProxyStopService() }
             }
-            runCatching { tunInterface?.close() }
-            tunInterface = null
+            activeProxyPort = 0
+            activeProxyUser = ""
+            activeProxyPass = ""
+            if (!keepTun) {
+                runCatching { tunInterface?.close() }
+                tunInterface = null
+            }
             val proc = coreProcess
             coreProcess = null
             if (proc != null) {

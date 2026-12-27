@@ -72,7 +72,14 @@ function trafficBody() {
     const allGroups = sourceList.filter(g =>
       !needle || g.base.includes(needle) || (g.hosts || []).some(h => h.host.includes(needle)));
     const groups = hideExistingRec ? allGroups.filter(g => !findDomainMatch(g.base)) : allGroups;
-    const pauseBtn = button(recPaused ? "Продолжить" : "Пауза", () => {
+    const isRecording = Boolean(current.recording);
+    const pauseBtn = button(!isRecording ? "Старт" : (recPaused ? "Продолжить" : "Пауза"), async () => {
+      if (!isRecording) {
+        recPaused = false;
+        recFrozenList = null;
+        await run({action: "start-domain-record"}, "Запись доменов запущена");
+        return;
+      }
       if (recPaused) {
         recPaused = false;
         recFrozenList = null;

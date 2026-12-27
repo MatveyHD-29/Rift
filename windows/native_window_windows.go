@@ -113,9 +113,21 @@ type nativeUI struct {
 	taskbar     *taskbarList3
 	app         *application
 	forceQuit   atomic.Bool
+	closed      atomic.Bool
 }
 
-var activeNativeUI *nativeUI
+var (
+	activeNativeUI    *nativeUI // retained for compatibility with updater.go; set once before wv.Run
+	activeNativeUIPtr atomic.Pointer[nativeUI]
+)
+
+func getActiveNativeUI() *nativeUI {
+	ui := activeNativeUIPtr.Load()
+	if ui == nil || ui.closed.Load() {
+		return nil
+	}
+	return ui
+}
 
 func setNativeTitlebarDark(hwnd uintptr, dark bool) {
 	if hwnd == 0 {
@@ -132,11 +144,7 @@ func setNativeTitlebarDark(hwnd uintptr, dark bool) {
 }
 
 func (ui *nativeUI) setStatus(status string) {
-	if ui == nil || ui.wv == nil {
-		return
-	}
-	pair, ok := ui.statusIcons.get(status)
-	if !ok {
+	if ui == nil || ui.wv == nil || ui.closed.Load() {
 		return
 	}
 	tipText := "Rift"
@@ -149,6 +157,13 @@ func (ui *nativeUI) setStatus(status string) {
 		tipText = "Rift — Ошибка"
 	}
 	ui.wv.Dispatch(func() {
+		if ui.closed.Load() {
+			return
+		}
+		pair, ok := ui.statusIcons.get(status)
+		if !ok {
+			return
+		}
 		if ui.taskbar == nil {
 			ui.taskbar = newTaskbarList3()
 		}
@@ -186,16 +201,19 @@ func (ui *nativeUI) setStatus(status string) {
 }
 
 func (ui *nativeUI) setTheme(dark bool) {
-	if ui == nil || ui.wv == nil {
+	if ui == nil || ui.wv == nil || ui.closed.Load() {
 		return
 	}
 	ui.wv.Dispatch(func() {
+		if ui.closed.Load() {
+			return
+		}
 		setNativeTitlebarDark(ui.hwnd, dark)
 	})
 }
 
 func (ui *nativeUI) setAppIcon(style string) {
-	if ui == nil || ui.wv == nil {
+	if ui == nil || ui.wv == nil || ui.closed.Load() {
 		return
 	}
 	nextSet := loadStatusIconSet(style)
@@ -203,6 +221,10 @@ func (ui *nativeUI) setAppIcon(style string) {
 		return
 	}
 	ui.wv.Dispatch(func() {
+		if ui.closed.Load() {
+			nextSet.destroy()
+			return
+		}
 		oldSet := ui.statusIcons
 		ui.statusIcons = nextSet
 		status := "disconnected"
@@ -239,7 +261,7 @@ func (ui *nativeUI) setAppIcon(style string) {
 }
 
 func (ui *nativeUI) setHidden(hidden bool) {
-	if ui == nil || ui.wv == nil {
+	if ui == nil || ui.wv == nil || ui.closed.Load() {
 		return
 	}
 	js := "window.__rpWindowHidden=false;document.dispatchEvent(new Event('rp-visibility'));"
@@ -247,15 +269,21 @@ func (ui *nativeUI) setHidden(hidden bool) {
 		js = "window.__rpWindowHidden=true;document.dispatchEvent(new Event('rp-visibility'));"
 	}
 	ui.wv.Dispatch(func() {
+		if ui.closed.Load() {
+			return
+		}
 		ui.wv.Eval(js)
 	})
 }
 
 func (ui *nativeUI) show() {
-	if ui == nil || ui.wv == nil {
+	if ui == nil || ui.wv == nil || ui.closed.Load() {
 		return
 	}
 	ui.wv.Dispatch(func() {
+		if ui.closed.Load() {
+			return
+		}
 		showWindowProc.Call(ui.hwnd, swShow)
 		showWindowProc.Call(ui.hwnd, swRestore)
 		setForegroundWindow.Call(ui.hwnd)
@@ -264,7 +292,7 @@ func (ui *nativeUI) show() {
 }
 
 func (ui *nativeUI) terminate() {
-	if ui == nil {
+	if ui == nil || ui.closed.Load() {
 		return
 	}
 	ui.forceQuit.Store(true)
@@ -274,6 +302,9 @@ func (ui *nativeUI) terminate() {
 	}
 	if ui.wv != nil {
 		ui.wv.Dispatch(func() {
+			if ui.closed.Load() {
+				return
+			}
 			ui.wv.Terminate()
 		})
 	}
@@ -321,11 +352,13 @@ func (ui *nativeUI) saveWindowRect() {
 }
 
 func mainWindowSubclassProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
-	ui := activeNativeUI
+	ui := getActiveNativeUI()
 	if msg == wmGetMinMaxInfo && lParam != 0 {
-		mmi := (*minMaxInfo)(unsafe.Pointer(lParam))
+		var mmi minMaxInfo
+		rtlMoveMemoryProc.Call(uintptr(unsafe.Pointer(&mmi)), lParam, unsafe.Sizeof(mmi))
 		mmi.MinTrackSize.X = 860
 		mmi.MinTrackSize.Y = 600
+		rtlMoveMemoryProc.Call(lParam, uintptr(unsafe.Pointer(&mmi)), unsafe.Sizeof(mmi))
 		return 0
 	}
 	if ui != nil && (msg == wmExitSizeMove || msg == wmEndSession) {
@@ -361,7 +394,7 @@ func mainWindowSubclassProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) ui
 }
 
 func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
-	ui := activeNativeUI
+	ui := getActiveNativeUI()
 	switch msg {
 	case wmAppTray:
 		switch lParam {
@@ -523,6 +556,7 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 	hwnd := uintptr(wv.Window())
 	ui := &nativeUI{wv: wv, hwnd: hwnd, app: app}
 	activeNativeUI = ui
+	activeNativeUIPtr.Store(ui)
 
 	// Apply native status icon set automatically matching dark/light theme
 	initialIconStyle := "dark"
@@ -595,8 +629,9 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 	}
 	wv.Run()
 
+	ui.closed.Store(true)
+	activeNativeUIPtr.Store(nil)
 	ui.removeTray()
 	wv.Destroy()
-	activeNativeUI = nil
 	return true
 }

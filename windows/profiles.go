@@ -394,25 +394,77 @@ func cutLast(value, sep string) (string, string, bool) {
 	return value[:index], value[index+len(sep):], true
 }
 
-func parseSingBoxOutboundObject(ob object, fallbackName string) (profile, bool) {
+var allowedOutboundTypes = map[string]bool{
+	"vless": true, "vmess": true, "trojan": true, "shadowsocks": true,
+	"hysteria": true, "hysteria2": true, "tuic": true, "anytls": true,
+	"wireguard": true, "socks": true, "http": true, "naive": true, "shadowtls": true,
+}
+
+var forbiddenOutboundKeys = map[string]bool{
+	"tag":                     true,
+	"certificate_path":        true,
+	"key_path":                true,
+	"client_certificate_path": true,
+	"client_key_path":         true,
+	"bind_interface":          true,
+	"routing_mark":            true,
+}
+
+func stripForbiddenKeys(m object) object {
+	out := make(object, len(m))
+	for k, v := range m {
+		if forbiddenOutboundKeys[strings.ToLower(k)] {
+			continue
+		}
+		if sub, ok := v.(object); ok {
+			out[k] = stripForbiddenKeys(sub)
+		} else {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func sanitizeSingBoxOutbound(ob object) (object, bool) {
+	if len(ob) == 0 {
+		return nil, false
+	}
 	typ, _ := ob["type"].(string)
 	typ = strings.ToLower(strings.TrimSpace(typ))
-	allowed := map[string]bool{
-		"vless": true, "vmess": true, "trojan": true, "shadowsocks": true,
-		"hysteria": true, "hysteria2": true, "tuic": true, "anytls": true,
-		"wireguard": true, "socks": true, "http": true, "shadowtls": true,
-	}
-	if !allowed[typ] {
-		return profile{}, false
+	if !allowedOutboundTypes[typ] {
+		return nil, false
 	}
 	host, _ := ob["server"].(string)
 	host = strings.TrimSpace(strings.Trim(host, "[]"))
 	portVal := 0
-	if f, ok := ob["server_port"].(float64); ok {
-		portVal = int(f)
+	switch v := ob["server_port"].(type) {
+	case float64:
+		portVal = int(v)
+	case int:
+		portVal = v
+	case uint16:
+		portVal = int(v)
+	case uint64:
+		portVal = int(v)
 	}
 	if host == "" || portVal < 1 || portVal > 65535 {
+		return nil, false
+	}
+	clean := stripForbiddenKeys(ob)
+	clean["type"] = typ
+	return clean, true
+}
+
+func parseSingBoxOutboundObject(ob object, fallbackName string) (profile, bool) {
+	clean, ok := sanitizeSingBoxOutbound(ob)
+	if !ok {
 		return profile{}, false
+	}
+	host, _ := clean["server"].(string)
+	host = strings.TrimSpace(strings.Trim(host, "[]"))
+	portVal := 0
+	if f, ok := clean["server_port"].(float64); ok {
+		portVal = int(f)
 	}
 	tag, _ := ob["tag"].(string)
 	tag = strings.TrimSpace(tag)
@@ -422,12 +474,6 @@ func parseSingBoxOutboundObject(ob object, fallbackName string) (profile, bool) 
 	}
 	if name == "" {
 		name = fmt.Sprintf("%s:%d", host, portVal)
-	}
-	clean := object{}
-	for k, v := range ob {
-		if k != "tag" {
-			clean[k] = v
-		}
 	}
 	return newProfile(name, clean), true
 }

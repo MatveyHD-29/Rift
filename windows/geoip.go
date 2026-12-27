@@ -29,6 +29,7 @@ type geoInfo struct {
 
 var (
 	geoCacheMu      sync.Mutex
+	geoFlushMu      sync.Mutex
 	geoCache        = make(map[string]geoInfo)
 	geoCheckedAt    = make(map[string]time.Time)
 	geoCacheFile    string
@@ -159,6 +160,8 @@ func loadGeoCache(dir string) {
 }
 
 func flushGeoCache() {
+	geoFlushMu.Lock()
+	defer geoFlushMu.Unlock()
 	geoCacheMu.Lock()
 	path := geoCacheFile
 	if path == "" {
@@ -176,16 +179,26 @@ func flushGeoCache() {
 	if err != nil {
 		return
 	}
-	tmp := path + ".tmp"
-	if os.WriteFile(tmp, raw, 0600) == nil {
-		_ = os.Rename(tmp, path)
+	tmpFile, err := os.CreateTemp(filepath.Dir(path), "geoip-*.tmp")
+	if err != nil {
+		return
 	}
+	tmpPath := tmpFile.Name()
+	_, wErr := tmpFile.Write(raw)
+	cErr := tmpFile.Close()
+	if wErr == nil && cErr == nil {
+		if os.Rename(tmpPath, path) == nil {
+			return
+		}
+	}
+	_ = os.Remove(tmpPath)
 }
 
 func cacheGeo(host string, info geoInfo) {
 	geoCacheMu.Lock()
 	if len(geoCache) >= 512 {
 		clear(geoCache)
+		clear(geoCheckedAt)
 	}
 	geoCache[host] = info
 	if info.Found && geoCacheFile != "" {

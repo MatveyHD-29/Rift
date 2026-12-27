@@ -6,6 +6,8 @@ import java.util.UUID
 
 object SingBoxCompiler {
 
+    private val SAFE_RULESET_CODE = Regex("^[a-z0-9][a-z0-9_-]{0,63}$")
+
     fun defaultGroups(): List<RuleGroup> = listOf(
         RuleGroup(
             id = "ru-direct",
@@ -337,8 +339,11 @@ object SingBoxCompiler {
         apiPort: Int,
         apiSecret: String,
         cacheDbPath: String,
-        useLocalDirectFallback: Boolean = false,
-        naiveLocalPorts: Map<String, Int> = emptyMap()
+        useLocalDirectFallback: Boolean = true,
+        naiveLocalPorts: Map<String, Int> = emptyMap(),
+        warningsOut: MutableList<String>? = null,
+        proxyUser: String = "",
+        proxyPass: String = ""
     ): Pair<String, Map<String, String>> {
         val routeLabels = mutableMapOf(
             "direct" to "Напрямую",
@@ -389,7 +394,7 @@ object SingBoxCompiler {
                 if (ob.has("mtu")) ep.put("mtu", ob.optInt("mtu"))
                 endpoints.put(ep)
             } else {
-                if (type in setOf("http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls", "naive")) {
+                if (type in setOf("http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls")) {
                     if (!ob.has("tcp_keep_alive")) ob.put("tcp_keep_alive", "30s")
                     if (!ob.has("tcp_keep_alive_interval")) ob.put("tcp_keep_alive_interval", "15s")
                     if (!ob.has("connect_timeout")) {
@@ -398,28 +403,21 @@ object SingBoxCompiler {
                     }
                 }
                 val tls = ob.optJSONObject("tls")
-                if (tls != null && tls.optBoolean("enabled", false)) {
-                    if (type == "naive") {
-                        tls.remove("utls")
-                        tls.remove("fragment")
-                        tls.remove("fragment_fallback_delay")
-                        tls.remove("record_fragment")
-                    } else if (type in setOf("vless", "vmess", "trojan", "http", "anytls")) {
-                        val existingUtls = tls.optJSONObject("utls")
-                        if (existingUtls != null) {
-                            if (existingUtls.has("enabled") && !existingUtls.optBoolean("enabled", true)) {
-                                tls.remove("utls")
-                            }
-                        } else {
-                            val fp = state.utlsFingerprint.trim().lowercase().ifEmpty { "chrome" }
-                            if (fp != "off") {
-                                tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
-                            }
+                if (tls != null && tls.optBoolean("enabled", false) && type in setOf("vless", "vmess", "trojan", "http", "anytls")) {
+                    val existingUtls = tls.optJSONObject("utls")
+                    if (existingUtls != null) {
+                        if (existingUtls.has("enabled") && !existingUtls.optBoolean("enabled", true)) {
+                            tls.remove("utls")
                         }
-                        val isReality = tls.optJSONObject("reality")?.optBoolean("enabled", false) == true
-                        if (state.tlsFragment && !isReality) {
-                            tls.put("record_fragment", true)
+                    } else {
+                        val fp = state.utlsFingerprint.trim().lowercase().ifEmpty { "chrome" }
+                        if (fp != "off") {
+                            tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
                         }
+                    }
+                    val isReality = tls.optJSONObject("reality")?.optBoolean("enabled", false) == true
+                    if (state.tlsFragment && !isReality) {
+                        tls.put("record_fragment", true)
                     }
                 }
                 outbounds.put(ob)
@@ -471,10 +469,14 @@ object SingBoxCompiler {
         outbounds.put(selector)
 
         val useRemoteDns = activeNodeTag.isNotEmpty()
+        val effectiveSecureDns = if (activeIsHttp && state.secureDns == "udp") "cloudflare-doh" else state.secureDns
         val dnsServers = JSONArray()
             .put(buildDirectDnsServer(useLocalDirectFallback, "dns-direct"))
         if (useRemoteDns) {
-            dnsServers.put(buildRemoteDnsServer(state.secureDns, "dns-remote"))
+            dnsServers.put(buildRemoteDnsServer(effectiveSecureDns, "dns-remote"))
+            if (effectiveSecureDns.isBlank() || effectiveSecureDns == "auto") {
+                dnsServers.put(buildRemoteDnsServer("google-doh", "dns-remote-fallback"))
+            }
         }
 
         val ruleSets = linkedMapOf<String, JSONObject>()
@@ -483,13 +485,6 @@ object SingBoxCompiler {
         rawRules.add(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
         rawRules.add(JSONObject().put("ip_is_private", true).put("action", "route").put("outbound", "direct"))
         rawRules.add(JSONObject().put("ip_version", 6).put("action", "reject"))
-        if (activeNodeTag.isNotEmpty()) {
-            rawRules.add(JSONObject().put("network", "udp").put("port", 443).put("action", "reject"))
-            rawRules.add(JSONObject().put("protocol", "quic").put("action", "reject"))
-            if (activeIsHttp) {
-                rawRules.add(JSONObject().put("network", "udp").put("action", "reject"))
-            }
-        }
 
         var finalOutbound = if (activeNodeTag.isNotEmpty()) "proxy" else "direct"
         val dnsUserRules = mutableListOf<JSONObject>()
@@ -508,9 +503,35 @@ object SingBoxCompiler {
                     else -> nameToTag[pol] ?: if (activeNodeTag.isNotEmpty()) "proxy" else "direct"
                 }
                 for (entry in g.rules) {
-                    val obj = buildSingBoxRule(entry, target, ruleSets) ?: continue
+                    val obj = buildSingBoxRule(entry, target, ruleSets, warningsOut) ?: continue
                     rawRules.add(obj)
-                    if (useRemoteDns && target != "reject") {
+                    if (target == "reject") {
+                        when (entry.kind.uppercase()) {
+                            "DOMAIN" -> dnsUserRules.add(
+                                JSONObject().put("domain", JSONArray().put(entry.value))
+                                    .put("action", "predefined").put("rcode", "NXDOMAIN")
+                            )
+                            "DOMAIN-SUFFIX" -> dnsUserRules.add(
+                                JSONObject().put("domain_suffix", JSONArray().put(entry.value.removePrefix(".")))
+                                    .put("action", "predefined").put("rcode", "NXDOMAIN")
+                            )
+                            "DOMAIN-KEYWORD" -> dnsUserRules.add(
+                                JSONObject().put("domain_keyword", JSONArray().put(entry.value))
+                                    .put("action", "predefined").put("rcode", "NXDOMAIN")
+                            )
+                            "GEOSITE" -> {
+                                val rs = obj.optJSONArray("rule_set")
+                                if (rs != null && rs.length() > 0) {
+                                    val copy = JSONArray()
+                                    for (i in 0 until rs.length()) copy.put(rs.getString(i))
+                                    dnsUserRules.add(
+                                        JSONObject().put("rule_set", copy)
+                                            .put("action", "predefined").put("rcode", "NXDOMAIN")
+                                    )
+                                }
+                            }
+                        }
+                    } else if (useRemoteDns) {
                         val dnsSrv = if (target == "direct") "dns-direct" else "dns-remote"
                         when (entry.kind.uppercase()) {
                             "DOMAIN" -> dnsUserRules.add(
@@ -542,6 +563,16 @@ object SingBoxCompiler {
             }
         }
 
+        // Global QUIC/UDP443 & DoT TCP/853 fallback rejection placed AFTER user DIRECT/node rules (CAN-21, CAN-39)
+        if (activeNodeTag.isNotEmpty()) {
+            rawRules.add(JSONObject().put("network", "udp").put("port", 443).put("action", "reject"))
+            rawRules.add(JSONObject().put("protocol", "quic").put("action", "reject"))
+            rawRules.add(JSONObject().put("network", "tcp").put("port", 853).put("action", "reject"))
+            if (activeIsHttp) {
+                rawRules.add(JSONObject().put("network", "udp").put("action", "reject"))
+            }
+        }
+
         val dnsRules = JSONArray()
         dnsRules.put(
             JSONObject()
@@ -549,7 +580,7 @@ object SingBoxCompiler {
                 .put("action", "predefined")
                 .put("rcode", "NOERROR")
         )
-        if (useRemoteDns && dnsUserRules.isNotEmpty()) {
+        if (dnsUserRules.isNotEmpty()) {
             for (dr in compactDnsRules(dnsUserRules)) {
                 dnsRules.put(dr)
             }
@@ -565,6 +596,7 @@ object SingBoxCompiler {
             .put("rules", dnsRules)
             .put("final", dnsFinal)
             .put("strategy", "ipv4_only")
+            .put("independent_cache", true)
 
         val compacted = compactRules(rawRules)
         val route = JSONObject()
@@ -579,13 +611,18 @@ object SingBoxCompiler {
             route.put("rule_set", setsArr)
         }
 
-        val inbounds = JSONArray().put(
-            JSONObject()
-                .put("type", "mixed")
-                .put("tag", "mixed-in")
-                .put("listen", "127.0.0.1")
-                .put("listen_port", proxyPort)
-        )
+        val mixedInbound = JSONObject()
+            .put("type", "mixed")
+            .put("tag", "mixed-in")
+            .put("listen", "127.0.0.1")
+            .put("listen_port", proxyPort)
+        if (proxyUser.isNotEmpty() && proxyPass.isNotEmpty()) {
+            mixedInbound.put(
+                "users",
+                JSONArray().put(JSONObject().put("username", proxyUser).put("password", proxyPass))
+            )
+        }
+        val inbounds = JSONArray().put(mixedInbound)
 
         val experimental = JSONObject()
             .put("cache_file", JSONObject().put("enabled", true).put("path", cacheDbPath))
@@ -616,11 +653,36 @@ object SingBoxCompiler {
         "adguard-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "94.140.14.14").put("server_port", 443).put("path", "/dns-query").put("detour", "proxy")
         "cloudflare-dot" -> JSONObject().put("type", "tls").put("tag", tag).put("server", "1.1.1.1").put("server_port", 853).put("detour", "proxy")
         "google-dot" -> JSONObject().put("type", "tls").put("tag", tag).put("server", "8.8.8.8").put("server_port", 853).put("detour", "proxy")
-        "udp" -> JSONObject().put("type", "udp").put("tag", tag).put("server", "1.1.1.1").put("server_port", 53).put("detour", "proxy")
+        "udp" -> JSONObject().put("type", "udp").put("tag", tag).put("server", "8.8.8.8").put("server_port", 53).put("detour", "proxy")
         else -> JSONObject().put("type", "https").put("tag", tag).put("server", "1.1.1.1").put("server_port", 443).put("path", "/dns-query").put("detour", "proxy")
     }
 
-    private fun buildSingBoxRule(entry: RuleEntry, target: String, sets: MutableMap<String, JSONObject>): JSONObject? {
+    private fun normalizeValidCidr(raw: String): String? {
+        val parts = raw.split("/")
+        if (parts.size > 2) return null
+        val ipStr = parts[0].trim()
+        if (ipStr.isEmpty()) return null
+        val isV6 = ":" in ipStr
+        if (!isV6) {
+            val octets = ipStr.split(".")
+            if (octets.size != 4 || octets.any { val n = it.toIntOrNull(); n == null || n !in 0..255 }) return null
+            val prefix = if (parts.size == 2) parts[1].toIntOrNull() else 32
+            if (prefix == null || prefix !in 0..32) return null
+            return "$ipStr/$prefix"
+        }
+        val addr = runCatching { java.net.InetAddress.getByName(ipStr) }.getOrNull() ?: return null
+        if (addr !is java.net.Inet6Address) return null
+        val prefix = if (parts.size == 2) parts[1].toIntOrNull() else 128
+        if (prefix == null || prefix !in 0..128) return null
+        return "${addr.hostAddress}/$prefix"
+    }
+
+    private fun buildSingBoxRule(
+        entry: RuleEntry,
+        target: String,
+        sets: MutableMap<String, JSONObject>,
+        warningsOut: MutableList<String>? = null
+    ): JSONObject? {
         val kind = entry.kind.uppercase()
         val v = entry.value.trim()
         if (v.isEmpty()) return null
@@ -630,13 +692,24 @@ object SingBoxCompiler {
             "DOMAIN-SUFFIX" -> obj.put("domain_suffix", JSONArray().put(v.removePrefix(".")))
             "DOMAIN-KEYWORD" -> obj.put("domain_keyword", JSONArray().put(v))
             "IP-CIDR", "IP-CIDR6" -> {
-                val cidr = if ("/" in v) v else if (":" in v) "$v/128" else "$v/32"
+                val cidr = normalizeValidCidr(v)
+                if (cidr == null) {
+                    warningsOut?.add("[compiler] Пропущено некорректное правило IP-CIDR: $v")
+                    return null
+                }
                 obj.put("ip_cidr", JSONArray().put(cidr))
+            }
+            "IP-ASN" -> {
+                warningsOut?.add("[compiler] Правило IP-ASN ($v) не поддерживается на Android и пропущено (требуется предкомпилированный .srs)")
+                return null
             }
             "GEOIP" -> {
                 val code = v.lowercase()
                 if (code == "private" || code == "lan") {
                     obj.put("ip_is_private", true)
+                } else if (!SAFE_RULESET_CODE.matches(code)) {
+                    warningsOut?.add("[compiler] Пропущено некорректное правило GEOIP: $v")
+                    return null
                 } else {
                     val tag = "geoip-$code"
                     sets.putIfAbsent(
@@ -646,12 +719,17 @@ object SingBoxCompiler {
                             .put("type", "remote")
                             .put("format", "binary")
                             .put("url", "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-$code.srs")
+                            .put("download_detour", "proxy")
                     )
                     obj.put("rule_set", JSONArray().put(tag))
                 }
             }
             "GEOSITE" -> {
                 val code = v.lowercase()
+                if (!SAFE_RULESET_CODE.matches(code)) {
+                    warningsOut?.add("[compiler] Пропущено некорректное правило GEOSITE: $v")
+                    return null
+                }
                 val tag = "geosite-$code"
                 sets.putIfAbsent(
                     tag,
@@ -660,6 +738,7 @@ object SingBoxCompiler {
                         .put("type", "remote")
                         .put("format", "binary")
                         .put("url", "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-$code.srs")
+                        .put("download_detour", "proxy")
                 )
                 obj.put("rule_set", JSONArray().put(tag))
             }

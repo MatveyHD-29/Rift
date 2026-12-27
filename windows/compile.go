@@ -110,7 +110,11 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	dnsFinal := "dns-direct"
 
 	if selected != "" {
-		dnsServers = append(dnsServers, secureRemoteDNSServer(s.SecureDNS, "dns-remote"))
+		remotePreset := s.SecureDNS
+		if selectedIsHTTP && remotePreset == "udp" {
+			remotePreset = "cloudflare-doh"
+		}
+		dnsServers = append(dnsServers, secureRemoteDNSServer(remotePreset, "dns-remote"))
 		dnsFinal = "dns-remote"
 	}
 
@@ -125,26 +129,17 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	rules = append(rules, object{"action": "sniff"})
 	rules = append(rules, object{"protocol": "dns", "action": "hijack-dns"})
 
-	if s.Capture == "tun" {
-		rules = append(rules, object{
-			"type":     "logical",
-			"mode":     "and",
-			"outbound": "direct",
-			"rules": []object{
-				{"ip_is_private": true},
-				{"ip_cidr": []string{"198.18.0.0/15", "2001:2::/48"}, "invert": true},
-			},
-		})
-	}
+	rules = append(rules, object{
+		"type":     "logical",
+		"mode":     "and",
+		"outbound": "direct",
+		"rules": []object{
+			{"ip_is_private": true},
+			{"ip_cidr": []string{"198.18.0.0/15", "2001:2::/48"}, "invert": true},
+		},
+	})
 	if dnsStrategy == "ipv4_only" {
 		rules = append(rules, object{"ip_version": 6, "action": "reject"})
-	}
-	if selected != "" {
-		rules = append(rules, object{"network": "udp", "port": 443, "action": "reject"})
-		rules = append(rules, object{"protocol": "quic", "action": "reject"})
-		if selectedIsHTTP {
-			rules = append(rules, object{"network": "udp", "action": "reject"})
-		}
 	}
 
 	routeFinal := "proxy"
@@ -180,12 +175,20 @@ func compile(s state, port, apiPort int, secret string) compiled {
 				switch kind {
 				case "GEOSITE":
 					code := strings.ToLower(val)
+					if !isValidRuleSetCode(code) {
+						result.RouteIssues = append(result.RouteIssues, "Некорректный код GEOSITE: "+val)
+						continue
+					}
 					match = listRule("geosite", code, code, "binary", "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-"+code+".srs", setsMap)
 				case "GEOIP":
 					code := strings.ToLower(val)
 					if code == "private" || code == "lan" {
 						match = object{"ip_is_private": true}
 					} else {
+						if !isValidRuleSetCode(code) {
+							result.RouteIssues = append(result.RouteIssues, "Некорректный код GEOIP: "+val)
+							continue
+						}
 						match = listRule("geoip", code, code, "binary", "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-"+code+".srs", setsMap)
 					}
 				case "IP-ASN":
@@ -194,7 +197,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 						result.RouteIssues = append(result.RouteIssues, "Некорректный ASN: "+val)
 						continue
 					}
-					match = listRule("asn", strconv.Itoa(asn), strconv.Itoa(asn), "source", "https://stat.ripe.net/data/announced-prefixes/data.json?resource=AS"+strconv.Itoa(asn), setsMap)
+					match = listRule("asn", strconv.Itoa(asn), strconv.Itoa(asn), "asn", "https://stat.ripe.net/data/announced-prefixes/data.json?resource=AS"+strconv.Itoa(asn), setsMap)
 				default:
 					var err error
 					match, err = ruleMatch(kind, val)
@@ -211,7 +214,20 @@ func compile(s state, port, apiPort int, secret string) compiled {
 				}
 				userRules = append(userRules, match)
 
-				if selected != "" && target != "reject" {
+				if target == "reject" {
+					switch kind {
+					case "DOMAIN":
+						dnsUserRules = append(dnsUserRules, object{"domain": []string{val}, "action": "predefined", "rcode": "NXDOMAIN"})
+					case "DOMAIN-SUFFIX":
+						dnsUserRules = append(dnsUserRules, object{"domain_suffix": []string{strings.TrimPrefix(val, ".")}, "action": "predefined", "rcode": "NXDOMAIN"})
+					case "DOMAIN-KEYWORD":
+						dnsUserRules = append(dnsUserRules, object{"domain_keyword": []string{val}, "action": "predefined", "rcode": "NXDOMAIN"})
+					case "GEOSITE":
+						if rs, ok := match["rule_set"].([]string); ok && len(rs) > 0 {
+							dnsUserRules = append(dnsUserRules, object{"rule_set": slices.Clone(rs), "action": "predefined", "rcode": "NXDOMAIN"})
+						}
+					}
+				} else if selected != "" {
 					dnsSrv := "dns-remote"
 					if target == "direct" {
 						dnsSrv = "dns-direct"
@@ -234,7 +250,16 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		rules = append(rules, compactRules(userRules)...)
 	}
 
-	if selected != "" && len(dnsUserRules) > 0 {
+	// Place global QUIC/UDP-443 (and HTTP-proxy UDP) rejects AFTER user DIRECT/server rules so DIRECT traffic is not broken.
+	if selected != "" {
+		rules = append(rules, object{"network": "udp", "port": 443, "action": "reject"})
+		rules = append(rules, object{"protocol": "quic", "action": "reject"})
+		if selectedIsHTTP {
+			rules = append(rules, object{"network": "udp", "action": "reject"})
+		}
+	}
+
+	if len(dnsUserRules) > 0 {
 		dnsRules = append(dnsRules, compactDNSRules(dnsUserRules)...)
 	}
 	if s.Mode == "rules" && routeFinal == "direct" && selected != "" {
@@ -243,10 +268,11 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	}
 
 	dns := object{
-		"servers":  dnsServers,
-		"rules":    dnsRules,
-		"final":    dnsFinal,
-		"strategy": dnsStrategy,
+		"servers":           dnsServers,
+		"rules":             dnsRules,
+		"final":             dnsFinal,
+		"strategy":          dnsStrategy,
+		"independent_cache": true,
 	}
 
 	var sets []object
@@ -279,8 +305,22 @@ func compile(s state, port, apiPort int, secret string) compiled {
 				excludeRoutes = append(excludeRoutes, cidr)
 			}
 		}
-		for _, cidr := range []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fe80::/10", "fc00::/7"} {
+		for _, cidr := range []string{"127.0.0.0/8", "169.254.0.0/16", "::1/128", "fe80::/10"} {
 			addExclude(cidr)
+		}
+		usedServerTags := map[string]bool{}
+		if selected != "" {
+			usedServerTags[selected] = true
+		}
+		if fallbackTag != "" {
+			usedServerTags[fallbackTag] = true
+		}
+		for _, g := range routing.Groups {
+			if g.Enabled {
+				if t, ok := tags[strings.ToUpper(strings.TrimSpace(g.Policy))]; ok && strings.HasPrefix(t, "node-") {
+					usedServerTags[t] = true
+				}
+			}
 		}
 		for _, p := range s.Profiles {
 			host, _ := p.Outbound["server"].(string)
@@ -289,26 +329,33 @@ func compile(s state, port, apiPort int, secret string) compiled {
 				continue
 			}
 			if addr, err := netip.ParseAddr(host); err == nil {
+				addr = addr.Unmap()
 				if addr.Is4() {
 					addExclude(addr.String() + "/32")
+				} else if addr.Is6() {
+					addExclude(addr.String() + "/128")
 				}
 				continue
 			}
-			if "node-"+p.ID == selected && secret != "preview" {
+			if usedServerTags["node-"+p.ID] && secret != "preview" {
 				resolveCtx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
-				addrs, err := net.DefaultResolver.LookupNetIP(resolveCtx, "ip4", host)
+				addrs, err := net.DefaultResolver.LookupNetIP(resolveCtx, "ip", host)
 				cancel()
 				if err == nil {
 					for _, a := range addrs {
+						a = a.Unmap()
 						if a.Is4() {
 							addExclude(a.String() + "/32")
+						} else if a.Is6() {
+							addExclude(a.String() + "/128")
 						}
 					}
 				}
 			}
 		}
 		// Always bind IPv6 on TUN so native IPv6 is captured and cleanly dropped by ip_version: 6 -> reject in ipv4_only mode.
-		tunAddr := []string{"172.31.252.1/30", "fdcb:672e:9ad1::1/126"}
+		// Use RFC 2544 (198.18.0.0/15) & RFC 5180 (2001:2::/48) addresses so TUN never overlaps RFC 1918 / ULA LAN subnets.
+		tunAddr := []string{"198.19.0.1/30", "2001:2::1/126"}
 		tun := object{
 			"type":                  "tun",
 			"tag":                   "tun-in",
@@ -363,6 +410,23 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	return result
 }
 
+func isValidRuleSetCode(code string) bool {
+	if len(code) == 0 || len(code) > 64 {
+		return false
+	}
+	for i := 0; i < len(code); i++ {
+		c := code[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if i == 0 && !isAlphaNum {
+			return false
+		}
+		if !isAlphaNum && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 var probeDirectDNS = defaultProbeDirectDNS
 
 func defaultProbeDirectDNS(addr string, timeout time.Duration) bool {
@@ -405,7 +469,7 @@ func secureRemoteDNSServer(preset, tag string) object {
 	case "google-dot":
 		return object{"type": "tls", "tag": tag, "server": "8.8.8.8", "server_port": 853, "detour": "proxy"}
 	case "udp":
-		return object{"type": "udp", "tag": tag, "server": "1.1.1.1", "server_port": 53, "detour": "proxy"}
+		return object{"type": "udp", "tag": tag, "server": "8.8.8.8", "server_port": 53, "detour": "proxy"}
 	default:
 		return object{"type": "https", "tag": tag, "server": "1.1.1.1", "server_port": 443, "path": "/dns-query", "detour": "proxy"}
 	}

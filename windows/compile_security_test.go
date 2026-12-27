@@ -307,7 +307,7 @@ func TestPhaseA_TenProtocolsFourCombinationsSingBoxCheck(t *testing.T) {
 				// Naive outbound requires optional libcronet.dll next to sing-box.exe
 				if proto.name == "naive" {
 					if _, err := os.Stat("libcronet.dll"); err != nil {
-						return
+						t.Skip("libcronet.dll not present; skipping sing-box check for naive")
 					}
 				}
 				runSingBoxCheck(t, compiled.Config)
@@ -455,15 +455,18 @@ func TestPhaseA_DNSAAAAAndDirectFallback(t *testing.T) {
 	if len(rules1) == 0 || rules1[0]["action"] != "predefined" || rules1[0]["rcode"] != "NOERROR" {
 		t.Fatalf("expected first DNS rule to be AAAA predefined NOERROR, got %+v", rules1)
 	}
-	// Verify strict_route=true and local exclusions preserved
+	// Verify strict_route=true and RFC 1918 subnets NOT excluded from TUN (handled by ip_is_private -> direct so router DNS cannot leak via SMHNR)
 	inbounds1 := c1.Config["inbounds"].([]object)
 	tunIn := inbounds1[1]
 	if tunIn["strict_route"] != true {
 		t.Fatalf("expected strict_route=true, got %v", tunIn["strict_route"])
 	}
 	excl := tunIn["route_exclude_address"].([]string)
-	if !contains(excl, "192.168.0.0/16") || !contains(excl, "10.0.0.0/8") {
-		t.Fatalf("local subnets missing from route_exclude_address: %v", excl)
+	if contains(excl, "192.168.0.0/16") || contains(excl, "10.0.0.0/8") || contains(excl, "172.16.0.0/12") {
+		t.Fatalf("RFC 1918 subnets must not be in route_exclude_address (SMHNR DNS leak): %v", excl)
+	}
+	if !contains(excl, "127.0.0.0/8") {
+		t.Fatalf("loopback missing from route_exclude_address: %v", excl)
 	}
 	runSingBoxCheck(t, c1.Config)
 

@@ -37,21 +37,23 @@ function panel(title, ...items) {
 }
 
 let openSelectMenu = null;
-function closeSelectMenu() {
+function closeSelectMenu(restoreFocus = false) {
   if (!openSelectMenu) return;
-  openSelectMenu.btn.setAttribute("aria-expanded", "false");
-  openSelectMenu.menu.remove();
+  const {btn, menu} = openSelectMenu;
+  btn.setAttribute("aria-expanded", "false");
+  menu.remove();
   openSelectMenu = null;
+  if (restoreFocus) btn.focus();
 }
 document.addEventListener("pointerdown", e => {
   if (openSelectMenu && !openSelectMenu.menu.contains(e.target) && !openSelectMenu.btn.contains(e.target)) {
-    closeSelectMenu();
+    closeSelectMenu(false);
   }
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") closeSelectMenu();
+  if (e.key === "Escape" && openSelectMenu) closeSelectMenu(true);
 });
-window.addEventListener("resize", closeSelectMenu);
+window.addEventListener("resize", () => closeSelectMenu(false));
 
 function select(options, selected, change) {
   const entries = Object.entries(options || {});
@@ -110,6 +112,7 @@ function select(options, selected, change) {
     closeSelectMenu();
     const menu = element("div", undefined, "rp-select-menu");
     menu.setAttribute("role", "listbox");
+    const optButtons = [];
     for (const [val, text] of entries) {
       const opt = element("button", undefined, "rp-select-opt" + (val === currentVal ? " active" : ""));
       opt.type = "button";
@@ -121,15 +124,35 @@ function select(options, selected, change) {
         const changed = currentVal !== val;
         currentVal = val;
         syncLabel();
-        closeSelectMenu();
+        closeSelectMenu(true);
         if (changed) {
           if (change) change(currentVal);
           if (typeof wrap.onchange === "function") wrap.onchange();
           wrap.dispatchEvent(new Event("change"));
         }
       });
+      optButtons.push(opt);
       menu.append(opt);
     }
+    menu.addEventListener("keydown", ev => {
+      const idx = optButtons.indexOf(document.activeElement);
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        optButtons[(idx + 1 + optButtons.length) % optButtons.length]?.focus();
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        optButtons[(idx - 1 + optButtons.length) % optButtons.length]?.focus();
+      } else if (ev.key === "Home") {
+        ev.preventDefault();
+        optButtons[0]?.focus();
+      } else if (ev.key === "End") {
+        ev.preventDefault();
+        optButtons[optButtons.length - 1]?.focus();
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        closeSelectMenu(true);
+      }
+    });
     const host = wrap.closest("dialog[open]") || document.body;
     host.append(menu);
     const rect = btn.getBoundingClientRect();
@@ -145,6 +168,14 @@ function select(options, selected, change) {
     }
     btn.setAttribute("aria-expanded", "true");
     openSelectMenu = {btn, menu};
+    const activeOpt = optButtons.find(o => o.classList.contains("active")) || optButtons[0];
+    activeOpt?.focus();
+  });
+  btn.addEventListener("keydown", e => {
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !isDisabled && entries.length) {
+      e.preventDefault();
+      btn.click();
+    }
   });
 
   return wrap;
@@ -176,10 +207,10 @@ function setting(title, control) {
 
 let lastNotified;
 let noticeTimer = null;
-function notify(text, error = false, force = false) {
+function notify(text, error = false) {
   const notice = $("notice");
   clearTimeout(noticeTimer);
-  if (!text || (!error && !force)) {
+  if (!text) {
     notice.hidden = true;
     return;
   }
@@ -227,10 +258,6 @@ function goTo(section) {
   notify("");
   window.scrollTo(0,0);
   render();
-}
-
-function showConfiguration() {
-  goTo("config");
 }
 
 function activeProfileObj() {

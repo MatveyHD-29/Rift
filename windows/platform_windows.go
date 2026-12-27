@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -23,6 +24,12 @@ var (
 	shell32Platform              = syscall.NewLazyDLL("shell32.dll")
 	isUserAnAdminProc            = shell32Platform.NewProc("IsUserAnAdmin")
 	shellExecuteExWProc          = shell32Platform.NewProc("ShellExecuteExW")
+	dnsapiDLL                    = syscall.NewLazyDLL("dnsapi.dll")
+	dnsFlushResolverCacheProc    = dnsapiDLL.NewProc("DnsFlushResolverCache")
+	crypt32DLL                   = syscall.NewLazyDLL("crypt32.dll")
+	cryptProtectDataProc         = crypt32DLL.NewProc("CryptProtectData")
+	cryptUnprotectDataProc       = crypt32DLL.NewProc("CryptUnprotectData")
+	localFreeProc                = kernel.NewProc("LocalFree")
 
 	coreJobOnce   sync.Once
 	coreJobHandle syscall.Handle
@@ -142,6 +149,86 @@ func runElevated(file, params, workDir string, showCmd int32, wait bool) (uint32
 	return exitCode, nil
 }
 
+func flushWindowsDNSCache() {
+	_, _, _ = dnsFlushResolverCacheProc.Call()
+}
+
+type dataBlob struct {
+	cbData uint32
+	pbData *byte
+}
+
+func dpapiProtect(plain []byte) ([]byte, error) {
+	if len(plain) == 0 {
+		return nil, nil
+	}
+	in := dataBlob{cbData: uint32(len(plain)), pbData: &plain[0]}
+	var out dataBlob
+	r, _, err := cryptProtectDataProc.Call(
+		uintptr(unsafe.Pointer(&in)),
+		0, 0, 0, 0, 0,
+		uintptr(unsafe.Pointer(&out)),
+	)
+	if r == 0 {
+		return nil, err
+	}
+	defer localFreeProc.Call(uintptr(unsafe.Pointer(out.pbData)))
+	res := make([]byte, out.cbData)
+	copy(res, unsafe.Slice(out.pbData, out.cbData))
+	return res, nil
+}
+
+func dpapiUnprotect(cipher []byte) ([]byte, error) {
+	if len(cipher) == 0 {
+		return nil, nil
+	}
+	in := dataBlob{cbData: uint32(len(cipher)), pbData: &cipher[0]}
+	var out dataBlob
+	r, _, err := cryptUnprotectDataProc.Call(
+		uintptr(unsafe.Pointer(&in)),
+		0, 0, 0, 0, 0,
+		uintptr(unsafe.Pointer(&out)),
+	)
+	if r == 0 {
+		return nil, err
+	}
+	defer localFreeProc.Call(uintptr(unsafe.Pointer(out.pbData)))
+	res := make([]byte, out.cbData)
+	copy(res, unsafe.Slice(out.pbData, out.cbData))
+	return res, nil
+}
+
+func quoteWinArg(s string) string {
+	if !strings.ContainsAny(s, " \t\"") {
+		return s
+	}
+	return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+}
+
+func preservedCLIArgs(extra string) string {
+	var out []string
+	args := os.Args[1:]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-minimized" || a == "--minimized":
+			out = append(out, "-minimized")
+		case a == "-data" || a == "--data" || a == "-core" || a == "--core" || a == "-ui" || a == "--ui":
+			if i+1 < len(args) {
+				out = append(out, a, quoteWinArg(args[i+1]))
+				i++
+			}
+		case strings.HasPrefix(a, "-data=") || strings.HasPrefix(a, "-core=") || strings.HasPrefix(a, "-ui=") || strings.HasPrefix(a, "-minimized="):
+			k, v, _ := strings.Cut(a, "=")
+			out = append(out, k+"="+quoteWinArg(v))
+		}
+	}
+	if strings.TrimSpace(extra) != "" {
+		out = append(out, extra)
+	}
+	return strings.Join(out, " ")
+}
+
 func relaunchElevated(args string) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -152,7 +239,7 @@ func relaunchElevated(args string) error {
 		return err
 	}
 	const swShowNormal = 1
-	_, err = runElevated(exe, args, filepath.Dir(exe), swShowNormal, false)
+	_, err = runElevated(exe, preservedCLIArgs(args), filepath.Dir(exe), swShowNormal, false)
 	return err
 }
 
@@ -285,6 +372,7 @@ var (
 	comdlg32                   = syscall.NewLazyDLL("comdlg32.dll")
 	getSaveFileNameW           = comdlg32.NewProc("GetSaveFileNameW")
 	getOpenFileNameW           = comdlg32.NewProc("GetOpenFileNameW")
+	commDlgExtendedErrorProc   = comdlg32.NewProc("CommDlgExtendedError")
 )
 
 type openFileNameW struct {
@@ -321,6 +409,9 @@ func nativeDialogOwner() uintptr {
 }
 
 func pickSaveFile(defaultName string) (string, bool, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	buf := make([]uint16, 32768)
 	if u16, err := syscall.UTF16FromString(defaultName); err == nil && len(u16) < len(buf) {
 		copy(buf, u16)
@@ -337,9 +428,10 @@ func pickSaveFile(defaultName string) (string, bool, error) {
 		ofnNoChangeDir     = 0x00000008
 		ofnPathMustExist   = 0x00000800
 	)
+	// Use hwndOwner=0 because pickSaveFile runs on an HTTP goroutine, avoiding cross-thread modal hang with WebView2.
 	ofn := openFileNameW{
 		lStructSize: uint32(unsafe.Sizeof(openFileNameW{})),
-		hwndOwner:   nativeDialogOwner(),
+		hwndOwner:   0,
 		lpstrFilter: &filter[0],
 		lpstrFile:   &buf[0],
 		nMaxFile:    uint32(len(buf)),
@@ -349,12 +441,18 @@ func pickSaveFile(defaultName string) (string, bool, error) {
 	}
 	r, _, _ := getSaveFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
 	if r == 0 {
+		if cdErr, _, _ := commDlgExtendedErrorProc.Call(); cdErr != 0 {
+			return "", false, fmt.Errorf("ошибка диалога сохранения (0x%X)", cdErr)
+		}
 		return "", false, nil
 	}
 	return syscall.UTF16ToString(buf), true, nil
 }
 
 func pickOpenFile() (string, bool, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	buf := make([]uint16, 32768)
 	filter := append(utf16Zero("JSON бэкап (*.json)"), utf16Zero("*.json")...)
 	filter = append(filter, utf16Zero("Все файлы (*.*)")...)
@@ -369,7 +467,7 @@ func pickOpenFile() (string, bool, error) {
 	)
 	ofn := openFileNameW{
 		lStructSize: uint32(unsafe.Sizeof(openFileNameW{})),
-		hwndOwner:   nativeDialogOwner(),
+		hwndOwner:   0,
 		lpstrFilter: &filter[0],
 		lpstrFile:   &buf[0],
 		nMaxFile:    uint32(len(buf)),
@@ -378,6 +476,9 @@ func pickOpenFile() (string, bool, error) {
 	}
 	r, _, _ := getOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
 	if r == 0 {
+		if cdErr, _, _ := commDlgExtendedErrorProc.Call(); cdErr != 0 {
+			return "", false, fmt.Errorf("ошибка диалога выбора файла (0x%X)", cdErr)
+		}
 		return "", false, nil
 	}
 	return syscall.UTF16ToString(buf), true, nil

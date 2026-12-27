@@ -14,23 +14,35 @@ func (app *application) startConnectAsync() {
 		app.connectCancel()
 		app.connectCancel = nil
 	}
+	app.connEpoch++
+	epoch := app.connEpoch
 	old := app.core
 	app.core = nil
-	cfgState := app.state
+	cfgState := cloneState(app.state)
+	port := app.proxyPort
 	connCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	app.connectCancel = cancel
 	app.setConnStatus("connecting", "")
 	app.mu.Unlock()
 
 	go func() {
+		app.reloadMu.Lock()
+		defer app.reloadMu.Unlock()
+		defer cancel()
+
 		if old != nil {
 			old.stop()
 		}
-		e, err := app.startEngine(connCtx, cfgState)
 		app.mu.Lock()
-		if connCtx.Err() == context.Canceled {
+		stale := epoch != app.connEpoch || connCtx.Err() != nil
+		app.mu.Unlock()
+		if stale {
+			return
+		}
+		e, err := app.startEngine(connCtx, cfgState, port)
+		app.mu.Lock()
+		if epoch != app.connEpoch || connCtx.Err() == context.Canceled {
 			app.mu.Unlock()
-			cancel()
 			if e != nil {
 				e.stop()
 			}
@@ -40,13 +52,11 @@ func (app *application) startConnectAsync() {
 		if err != nil {
 			app.setConnStatus("error", err.Error())
 			app.mu.Unlock()
-			cancel()
 			return
 		}
 		app.core, app.proxyPort = e, e.port
 		app.setConnStatus("connected", "")
 		app.mu.Unlock()
-		cancel()
 
 		app.watchEngine(e)
 	}()
@@ -75,31 +85,21 @@ func (app *application) reloadIfRunning(ctx context.Context) error {
 		app.mu.Unlock()
 		return nil
 	}
+	epoch := app.connEpoch
 	oldCore := app.core
 	oldRecorder := oldCore.recorder
-	snap := app.state
-	if len(app.state.Profiles) > 0 {
-		snap.Profiles = make([]profile, len(app.state.Profiles))
-		for i, p := range app.state.Profiles {
-			p.Outbound = clone(p.Outbound)
-			snap.Profiles[i] = p
-		}
-	}
-	if len(app.state.Routing.Groups) > 0 {
-		snap.Routing.Groups = make([]ruleGroup, len(app.state.Routing.Groups))
-		for i, g := range app.state.Routing.Groups {
-			g.Rules = slices.Clone(g.Rules)
-			snap.Routing.Groups[i] = g
-		}
-	}
+	snap := cloneState(app.state)
+	port := app.proxyPort
 	app.core = nil
 	app.mu.Unlock()
 
 	oldCore.stop()
-	e, err := app.startEngine(ctx, snap)
+	e, err := app.startEngine(ctx, snap, port)
 	if err != nil {
 		app.mu.Lock()
-		app.setConnStatus("error", err.Error())
+		if epoch == app.connEpoch {
+			app.setConnStatus("error", err.Error())
+		}
 		app.mu.Unlock()
 		return err
 	}
@@ -110,6 +110,11 @@ func (app *application) reloadIfRunning(ctx context.Context) error {
 		}
 	}
 	app.mu.Lock()
+	if epoch != app.connEpoch {
+		app.mu.Unlock()
+		e.stop()
+		return nil
+	}
 	app.core, app.proxyPort = e, e.port
 	app.setConnStatus("connected", "")
 	app.mu.Unlock()

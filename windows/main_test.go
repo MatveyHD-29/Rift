@@ -123,8 +123,8 @@ func TestCompilePerformanceDefaults(t *testing.T) {
 	if dns["strategy"] != "ipv4_only" {
 		t.Fatalf("unexpected dns config: %v", dns)
 	}
-	if _, hasOldCache := dns["independent_cache"]; hasOldCache {
-		t.Fatalf("deprecated independent_cache must not be set: %v", dns)
+	if dns["independent_cache"] != true {
+		t.Fatalf("expected independent_cache=true for split-DNS isolation (CAN-37), got: %v", dns)
 	}
 	route := c.Config["route"].(object)
 	if _, hasFindProcess := route["find_process"]; hasFindProcess {

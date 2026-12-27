@@ -17,7 +17,6 @@
     "active-ip",
     "active-proto",
     "power-text",
-    "home-globe-coords",
     "home-ping-val"
   ]);
 
@@ -36,6 +35,9 @@
     "[hidden]",
     "[aria-hidden='true']",
     "#session-timer",
+    "#home-globe-coords",
+    "#home-node-pill",
+    ".node-pill",
     ".server-flag",
     ".rg-chev",
     ".server-mini-btn",

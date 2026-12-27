@@ -141,8 +141,8 @@ func parseProfileTitle(headers http.Header) string {
 		}
 	}
 	raw = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(raw, "\r", ""), "\n", " "))
-	if len(raw) > 80 {
-		raw = string([]rune(raw)[:80])
+	if runes := []rune(raw); len(runes) > 80 {
+		raw = string(runes[:80])
 	}
 	return raw
 }

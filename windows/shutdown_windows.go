@@ -63,8 +63,9 @@ func shutdownWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			go func() {
 				time.Sleep(2500 * time.Millisecond)
 				app.mu.Lock()
-				defer app.mu.Unlock()
-				if app.core != nil && app.core.running() {
+				running := app.core != nil && app.core.running()
+				app.mu.Unlock()
+				if running {
 					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 					defer cancel()
 					_ = app.reloadIfRunning(ctx)

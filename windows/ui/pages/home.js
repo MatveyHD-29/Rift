@@ -53,8 +53,8 @@ function updateHomeConnectButton() {
   const status = current.status || (running ? "connected" : "disconnected");
   const isConnecting = status === "connecting";
   const hasServers = (model.settings?.profiles || []).length > 0;
-  btn.disabled = isConnecting || (!hasServers && status !== "connected");
-  btn.title = (!hasServers && status !== "connected") ? "Сначала добавьте сервер" : "";
+  btn.disabled = isConnecting;
+  btn.title = (!hasServers && status !== "connected") ? "Открыть добавление серверов" : "";
   btn.classList.toggle("connected", status === "connected");
   btn.classList.toggle("connecting", isConnecting);
   btn.classList.toggle("error", status === "error");
@@ -63,7 +63,7 @@ function updateHomeConnectButton() {
   } else if (status === "connected") {
     btn.textContent = "Отключить";
   } else if (!hasServers) {
-    btn.textContent = "Нет серверов";
+    btn.textContent = "Добавить сервер";
   } else if (status === "error") {
     btn.textContent = "Повторить";
   } else {
@@ -291,8 +291,10 @@ function home() {
     element("div", "Задержка", "metric-head"),
     pingValEl,
     pingSubEl);
+  pingCard.setAttribute("role", "button");
+  pingCard.tabIndex = 0;
   pingCard.title = running ? "Измерить пинг активного сервера" : "Подключитесь к VPN для замера задержки";
-  pingCard.addEventListener("click", async () => {
+  const triggerPing = async () => {
     if (!current.running) {
       notify("Сначала подключитесь к VPN", true);
       return;
@@ -302,6 +304,13 @@ function home() {
     await pingProfile(selected, pingValEl);
     const fresh = delays.get(selected.id);
     if (fresh && fresh !== "…") pingValEl.textContent = fresh === "ошибка" ? "Ошибка" : fresh;
+  };
+  pingCard.addEventListener("click", triggerPing);
+  pingCard.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      triggerPing();
+    }
   });
   const telemetry = children(element("section", undefined, "telemetry-grid"), downCard, upCard, pingCard);
   telemetry.id = "home-telemetry";
@@ -309,7 +318,10 @@ function home() {
   // 3. Balanced Instrument Control Bar (mode, capture + primary connect action)
   const mode = select(modeLabels, s.mode, value => run({action: "mode", value}));
   const capture = select(captureLabels, s.capture, value => run({action: "listen", value}));
-  for (const field of [mode, capture]) field.disabled = running || !field.options.length;
+  for (const field of [mode, capture]) {
+    field.disabled = running || !field.options.length;
+    field.title = running ? "Отключите VPN, чтобы изменить" : "";
+  }
   const modeField = children(element("div", undefined, "home-control-group"),
     element("span", "Режим", "home-control-label"),
     mode);
@@ -320,7 +332,14 @@ function home() {
   const connectBtn = element("button", running ? "Отключить" : "Подключить", "home-connect-btn primary");
   connectBtn.type = "button";
   connectBtn.id = "home-connect-btn";
-  connectBtn.addEventListener("click", () => toggleConnection());
+  connectBtn.addEventListener("click", () => {
+    if (!current.running && !(model.settings?.profiles || []).length) {
+      goTo("servers");
+      if (typeof addProfile === "function") addProfile();
+      return;
+    }
+    toggleConnection();
+  });
   const modeBar = children(element("section", undefined, "home-mode-bar"),
     controlsWrap,
     connectBtn);

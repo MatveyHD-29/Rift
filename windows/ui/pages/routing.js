@@ -159,6 +159,7 @@ function ruleGroupDialog(existing) {
 }
 
 function manualRuleDialog(targetGroup) {
+  if (!targetGroup) return;
   const kind = select({
     "DOMAIN-SUFFIX": "DOMAIN-SUFFIX (домен и поддомены)",
     "DOMAIN": "DOMAIN (точный домен)",
@@ -174,23 +175,13 @@ function manualRuleDialog(targetGroup) {
   const val = input("text", "tbank.ru или RU или 10.0.0.0/8");
   const extra = input("text", "no-resolve (необязательно)");
   const fields = [["Тип правила", kind], ["Значение", val], ["Дополнительно", extra]];
-  let policy;
-  if (!targetGroup) {
-    policy = select(policyOptions(), "DIRECT");
-    fields.push(["Политика / Прокси-группа", policy]);
-  }
-  dialog(targetGroup ? `Добавить правило в «${targetGroup.name}»` : "Добавить правило вручную", fields, () => {
+  dialog(`Добавить правило в «${targetGroup.name}»`, fields, () => {
     const entry = {kind: kind.value, value: val.value.trim(), extra: extra.value.trim()};
-    if (targetGroup) {
-      return act({
-        action: "add-rules-to-group",
-        ruleGroup: {name: targetGroup.name, policy: targetGroup.policy, icon: targetGroup.icon},
-        entries: [entry]
-      }, res => res.reloaded ? "Правило добавлено и применено" : "Правило добавлено");
-    }
-    entry.policy = policy.value;
-    return act({action: "add-manual-rule", ruleEntry: entry},
-      res => res.reloaded ? "Правило добавлено и применено" : "Правило добавлено");
+    return act({
+      action: "add-rules-to-group",
+      ruleGroup: {name: targetGroup.name, policy: targetGroup.policy, icon: targetGroup.icon},
+      entries: [entry]
+    }, res => res.reloaded ? "Правило добавлено и применено" : "Правило добавлено");
   });
 }
 
@@ -421,7 +412,11 @@ function routing() {
       }, 450);
       toggleDebounceTimers.set(g.name, timer);
     });
-    const delGroupBtn = children(button("", () => run({action: "delete-rule-group", name: g.name}, "Группа удалена"), "icon rg-del-btn"), srvLineIcon("close"));
+    const delGroupBtn = children(button("", () => confirmAction(
+      "Удалить группу правил?",
+      `Группа «${g.name}» (${pluralRu((g.rules || []).length, "правило", "правила", "правил")}) будет удалена.`,
+      {action: "delete-rule-group", name: g.name}
+    ), "icon rg-del-btn"), srvLineIcon("close"));
     delGroupBtn.title = "Удалить группу";
     const actions = children(element("div", undefined, "actions"),
       polSel,

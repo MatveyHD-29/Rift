@@ -87,11 +87,13 @@ internal fun RoutingScreen(
     onSubTabChange: (Int) -> Unit,
     addGroupTrigger: Int,
     repository: AppRepository,
+    onConfigChangedWhileConnected: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val groups = state.routing.groups
     var expanded by remember { mutableStateOf(setOf<String>()) }
     var editingGroup by remember { mutableStateOf<RuleGroup?>(null) }
+    var deleteGroupTarget by remember { mutableStateOf<RuleGroup?>(null) }
     var creatingNew by remember { mutableStateOf(false) }
 
     var lastAddGroupTrigger by remember { mutableIntStateOf(addGroupTrigger) }
@@ -114,7 +116,13 @@ internal fun RoutingScreen(
             }
 
             if (subTab == 1) {
-                AppsRoutingSection(p = p, state = state, repository = repository, onNotify = onNotify)
+                AppsRoutingSection(
+                    p = p,
+                    state = state,
+                    repository = repository,
+                    onConfigChangedWhileConnected = onConfigChangedWhileConnected,
+                    onNotify = onNotify
+                )
             } else {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -134,6 +142,7 @@ internal fun RoutingScreen(
                                     selectedKey = if (state.routing.defaultPolicy.equals("DIRECT", ignoreCase = true)) "DIRECT" else "PROXY",
                                     onSelect = { pol ->
                                         repository.update { it.copy(routing = it.routing.copy(defaultPolicy = pol)) }
+                                        onConfigChangedWhileConnected()
                                         onNotify(if (pol == "DIRECT") "Остальной трафик: напрямую" else "Остальной трафик: через VPN")
                                     }
                                 )
@@ -151,6 +160,7 @@ internal fun RoutingScreen(
                                 Surface(
                                     onClick = {
                                         repository.update { it.copy(routing = SingBoxCompiler.applyPreset(it.routing, key)) }
+                                        onConfigChangedWhileConnected()
                                         onNotify("Пресет «${label.removePrefix("+ ")}» добавлен")
                                     },
                                     shape = RoundedCornerShape(RiftRadius.Pill),
@@ -200,7 +210,7 @@ internal fun RoutingScreen(
                                                 delayMs = (idx.coerceAtMost(8) * 30L)
                                             )
                                             CipherRevealText(
-                                                text = "${g.policy} · правил: ${g.rules.size}",
+                                                text = "${policyDisplayLabel(g.policy)} · правил: ${g.rules.size}",
                                                 fontSize = 12.sp,
                                                 fontFamily = FontFamily.Monospace,
                                                 color = p.muted,
@@ -209,19 +219,17 @@ internal fun RoutingScreen(
                                             )
                                         }
                                     }
-                                    IconButton(onClick = { editingGroup = g }, modifier = Modifier.size(30.dp)) {
-                                        Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp), tint = p.muted)
+                                    IconButton(onClick = { editingGroup = g }, modifier = Modifier.size(40.dp)) {
+                                        Icon(Icons.Outlined.Edit, "Изменить группу", Modifier.size(16.dp), tint = p.muted)
                                     }
-                                    IconButton(onClick = {
-                                        repository.update { it.copy(routing = SingBoxCompiler.deleteGroup(it.routing, g.name)) }
-                                        onNotify("Группа «${g.name}» удалена")
-                                    }, modifier = Modifier.size(30.dp)) {
-                                        Icon(Icons.Outlined.Close, null, Modifier.size(16.dp), tint = p.err)
+                                    IconButton(onClick = { deleteGroupTarget = g }, modifier = Modifier.size(40.dp)) {
+                                        Icon(Icons.Outlined.Close, "Удалить группу", Modifier.size(16.dp), tint = p.err)
                                     }
                                     Switch(
                                         checked = g.enabled,
                                         onCheckedChange = { checked ->
                                             repository.update { it.copy(routing = SingBoxCompiler.toggleGroup(it.routing, g.name, checked)) }
+                                            onConfigChangedWhileConnected()
                                         }
                                     )
                                 }
@@ -242,32 +250,6 @@ internal fun RoutingScreen(
                                             )
                                         }
                                     }
-                                }
-                            }
-                        }
-                    }
-
-                    item {
-                        val defPol = if (state.routing.defaultPolicy.equals("DIRECT", ignoreCase = true)) "DIRECT" else "PROXY"
-                        Surface(
-                            shape = RoundedCornerShape(RiftRadius.Card),
-                            color = p.card,
-                            border = BorderStroke(1.dp, p.line)
-                        ) {
-                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    RuleGroupIcon("globe", 18.dp)
-                                    CipherRevealText("Весь остальной трафик", color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, durationMs = 400L)
-                                }
-                                Surface(shape = RoundedCornerShape(RiftRadius.Pill), color = p.panel, border = BorderStroke(1.dp, p.line)) {
-                                    CipherRevealText(
-                                        text = if (defPol == "PROXY") "VPN · PROXY" else "Напрямую",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = p.ink,
-                                        durationMs = 220L,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
                                 }
                             }
                         }
@@ -321,6 +303,7 @@ internal fun RoutingScreen(
                     }
                     val updated = RuleGroup(cleanName, gPolicy, dialogTarget.enabled, gIcon, entries, dialogTarget.id)
                     repository.update { it.copy(routing = SingBoxCompiler.saveGroup(it.routing, dialogTarget.name, updated)) }
+                    onConfigChangedWhileConnected()
                     creatingNew = false
                     editingGroup = null
                     onNotify("Группа «$cleanName» сохранена")
@@ -340,7 +323,7 @@ internal fun RoutingScreen(
                 Text("Маршрут", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink.copy(alpha = 0.8f))
                 RiftDropdown(
                     p = p,
-                    options = policies.map { it to it },
+                    options = policies.map { it to policyDisplayLabel(it) },
                     selected = gPolicy,
                     onSelect = { gPolicy = it },
                     modifier = Modifier.fillMaxWidth()
@@ -395,6 +378,28 @@ internal fun RoutingScreen(
             }
         }
     }
+
+    deleteGroupTarget?.let { g ->
+        RpDialog(
+            p = p,
+            title = "Удалить группу правил?",
+            onDismiss = { deleteGroupTarget = null },
+            confirmButton = {
+                PillBtn(p, "Удалить", primary = true) {
+                    repository.update { it.copy(routing = SingBoxCompiler.deleteGroup(it.routing, g.name)) }
+                    onConfigChangedWhileConnected()
+                    deleteGroupTarget = null
+                    onNotify("Группа «${g.name}» удалена")
+                }
+            }
+        ) {
+            Text(
+                text = "Группа «${g.name}» (${g.rules.size} правил) будет удалена.",
+                fontSize = 13.sp,
+                color = p.secondary
+            )
+        }
+    }
 }
 
 private data class InstalledAppItem(val label: String, val pkg: String, val icon: ImageBitmap?)
@@ -408,6 +413,7 @@ private fun AppsRoutingSection(
     p: RpPalette,
     state: AppState,
     repository: AppRepository,
+    onConfigChangedWhileConnected: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -457,7 +463,8 @@ private fun AppsRoutingSection(
                 Surface(
                     onClick = {
                         repository.update { it.copy(appFilterMode = key) }
-                        onNotify("Режим приложений: $label (переподключите VPN)")
+                        onConfigChangedWhileConnected()
+                        onNotify("Режим приложений: $label")
                     },
                     shape = RoundedCornerShape(30.dp),
                     color = if (sel) p.controlBg else p.panel,
@@ -492,6 +499,7 @@ private fun AppsRoutingSection(
                         val nextMode = if (s.appFilterMode == "all" && !checked) "bypass" else s.appFilterMode
                         s.copy(selectedApps = next, appFilterMode = nextMode)
                     }
+                    onConfigChangedWhileConnected()
                 }
                 Surface(
                     onClick = toggle,

@@ -57,6 +57,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,7 +102,15 @@ internal fun HomeScreen(
     val haptic = LocalHapticFeedback.current
     val reducedMotion = !inPreview && RiftGlobeConfig.isReducedMotion(context)
 
-    val active = state.profiles.find { it.id == state.activeProfileId } ?: state.profiles.firstOrNull()
+    val configuredActive = state.profiles.find { it.id == state.activeProfileId } ?: state.profiles.firstOrNull()
+    val active = remember(runtime.connected, runtime.fallbackActive, runtime.activeNodeTag, state.profiles, configuredActive) {
+        if (runtime.connected && runtime.fallbackActive && runtime.activeNodeTag.startsWith("node-")) {
+            val fbId = runtime.activeNodeTag.removePrefix("node-")
+            state.profiles.find { it.id == fbId } ?: configuredActive
+        } else {
+            configuredActive
+        }
+    }
     LaunchedEffect(active?.server) {
         active?.server?.let { repository?.ensureGeo(it) }
     }
@@ -273,19 +285,30 @@ internal fun HomeScreen(
                 val activeNodeCode = remember(active, geo) {
                     if (active == null) "" else resolveNodeCountryCode(active.name, geo?.countryCode)
                 }
-                val activeDisplayTitle = remember(active) {
-                    if (active == null) "Выберите сервер"
-                    else stripLeadingFlag(active.name).ifBlank { active.name }
+                val activeDisplayTitle = remember(active, runtime.connected, runtime.fallbackActive, runtime.activeNodeName) {
+                    when {
+                        runtime.connected && runtime.fallbackActive && runtime.activeNodeName.isNotBlank() ->
+                            stripLeadingFlag(runtime.activeNodeName).ifBlank { runtime.activeNodeName }
+                        active == null -> "Выберите сервер"
+                        else -> stripLeadingFlag(active.name).ifBlank { active.name }
+                    }
                 }
                 Surface(
                     onClick = onOpenServers,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(12.dp)
-                        .widthIn(max = 260.dp),
+                        .widthIn(max = 260.dp)
+                        .semantics {
+                            contentDescription = if (runtime.connected && runtime.fallbackActive) {
+                                "Активен запасной сервер: $activeDisplayTitle. Открыть список серверов"
+                            } else {
+                                "Сервер: $activeDisplayTitle. Открыть список серверов"
+                            }
+                        },
                     shape = RoundedCornerShape(RiftRadius.Pill),
                     color = p.card.copy(alpha = 0.94f),
-                    border = BorderStroke(1.dp, p.line)
+                    border = BorderStroke(1.dp, if (runtime.connected && runtime.fallbackActive) p.warn.copy(alpha = 0.55f) else p.line)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -424,6 +447,12 @@ internal fun HomeScreen(
 
             // Center: 72dp Circular Power Button (disabled when no servers configured)
             val canConnect = state.profiles.isNotEmpty() || runtime.connected
+            val powerContentDesc = when {
+                isTransitioning -> if (runtime.connected) "Отключение VPN" else "Подключение к VPN"
+                runtime.connected -> "Отключить VPN"
+                canConnect -> "Подключить VPN"
+                else -> "Нет серверов. Открыть список серверов"
+            }
             Box(
                 modifier = Modifier.width(76.dp).fillMaxHeight(),
                 contentAlignment = Alignment.Center
@@ -452,6 +481,10 @@ internal fun HomeScreen(
                         .clip(CircleShape)
                         .background(if (isConnectedVisual) p.elevated else p.card)
                         .border(2.dp, ringColor, CircleShape)
+                        .semantics {
+                            contentDescription = powerContentDesc
+                            role = Role.Button
+                        }
                         .clickable(
                             interactionSource = powerInteraction,
                             indication = null,

@@ -1,5 +1,6 @@
 package com.rift.android.ui.screens
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,7 +54,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -87,9 +90,11 @@ internal fun LogsScreen(
     subTab: Int,
     onSubTabChange: (Int) -> Unit,
     repository: AppRepository,
+    onConfigChangedWhileConnected: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var paused by remember { mutableStateOf(false) }
     var frozen by remember { mutableStateOf<List<RecordedDomainGroup>>(emptyList()) }
     var selected by remember { mutableStateOf(setOf<String>()) }
@@ -158,8 +163,8 @@ internal fun LogsScreen(
                 shape = RoundedCornerShape(RiftRadius.Control),
                 trailingIcon = if (search.isNotEmpty()) {
                     {
-                        IconButton(onClick = { search = "" }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Outlined.Close, "Очистить", tint = p.muted, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { search = "" }, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Outlined.Close, "Очистить поиск", tint = p.muted, modifier = Modifier.size(16.dp))
                         }
                     }
                 } else null,
@@ -342,8 +347,8 @@ internal fun LogsScreen(
                                 }
                             }
                             Box(Modifier.width(1.dp).height(18.dp).background(p.lineSubtle))
-                            IconButton(onClick = { selected = emptySet() }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Outlined.Close, "Сбросить", tint = p.secondary, modifier = Modifier.size(18.dp))
+                            IconButton(onClick = { selected = emptySet() }, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Outlined.Close, "Сбросить выбор", tint = p.secondary, modifier = Modifier.size(18.dp))
                             }
                         } else {
                             val isActiveRec = runtime.recordingDomains && !paused
@@ -401,27 +406,59 @@ internal fun LogsScreen(
                                     selected = emptySet()
                                     onNotify("Список доменов очищен")
                                 },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(40.dp)
                             ) {
-                                Icon(Icons.Outlined.DeleteOutline, "Очистить", tint = p.secondary, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.DeleteOutline, "Очистить список доменов", tint = p.secondary, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
                 }
             }
         } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PillBtn(p, "Копировать", enabled = runtime.logs.isNotEmpty()) {
+                    clipboard.setText(AnnotatedString(runtime.logs.joinToString("\n")))
+                    onNotify("Журнал скопирован в буфер обмена")
+                }
+                PillBtn(p, "Поделиться", enabled = runtime.logs.isNotEmpty()) {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Rift Logs")
+                        putExtra(Intent.EXTRA_TEXT, runtime.logs.joinToString("\n"))
+                    }
+                    runCatching {
+                        context.startActivity(Intent.createChooser(shareIntent, "Экспорт журнала Rift"))
+                    }.onFailure {
+                        onNotify("Не удалось открыть меню отправки")
+                    }
+                }
+            }
             Surface(
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp + LocalBottomBarPadding.current),
                 shape = RoundedCornerShape(RiftRadius.Card),
                 color = p.card,
                 border = BorderStroke(1.dp, p.line)
             ) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(12.dp)
-                ) {
-                    items(runtime.logs.reversed()) { line ->
-                        Text(line, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = p.ink, modifier = Modifier.padding(vertical = 2.dp))
+                if (runtime.logs.isEmpty()) {
+                    Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "В журнале пока нет записей. Подключите VPN, чтобы увидеть события ядра.",
+                            fontSize = 13.sp,
+                            color = p.muted
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(12.dp)
+                    ) {
+                        items(runtime.logs.reversed()) { line ->
+                            Text(line, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = p.ink, modifier = Modifier.padding(vertical = 2.dp))
+                        }
                     }
                 }
             }
@@ -444,6 +481,7 @@ internal fun LogsScreen(
                     val entries = selected.map { RuleEntry("DOMAIN-SUFFIX", it, targetPolicy) }
                     val icon = SingBoxCompiler.autoIconForName(clean)
                     repository.update { it.copy(routing = SingBoxCompiler.addRulesToGroup(it.routing, clean, targetPolicy, icon, entries)) }
+                    onConfigChangedWhileConnected()
                     selected = emptySet()
                     showAddToGroup = false
                     onNotify("Домены добавлены в «$clean»")
@@ -471,7 +509,7 @@ internal fun LogsScreen(
                 Text("Маршрут", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink.copy(alpha = 0.8f))
                 RiftDropdown(
                     p = p,
-                    options = policies.map { it to it },
+                    options = policies.map { it to policyDisplayLabel(it) },
                     selected = targetPolicy,
                     onSelect = { targetPolicy = it },
                     modifier = Modifier.fillMaxWidth()

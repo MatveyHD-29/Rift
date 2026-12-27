@@ -39,15 +39,26 @@ object Updater {
     )
 
     fun compareSemver(a: String, b: String): Int {
-        val pa = a.trim().removePrefix("v").split(".")
-        val pb = b.trim().removePrefix("v").split(".")
+        fun parse(v: String): Pair<List<Int>, String> {
+            val cleaned = v.trim().removePrefix("v").removePrefix("V").substringBefore('+')
+            val pre = if ('-' in cleaned) cleaned.substringAfter('-') else ""
+            val core = cleaned.substringBefore('-').split(".").map { it.toIntOrNull() ?: 0 }
+            return core to pre
+        }
+        val (pa, preA) = parse(a)
+        val (pb, preB) = parse(b)
         val n = maxOf(pa.size, pb.size)
         for (i in 0 until n) {
-            val va = pa.getOrNull(i)?.substringBefore('-')?.toIntOrNull() ?: 0
-            val vb = pb.getOrNull(i)?.substringBefore('-')?.toIntOrNull() ?: 0
+            val va = pa.getOrNull(i) ?: 0
+            val vb = pb.getOrNull(i) ?: 0
             if (va != vb) return va.compareTo(vb)
         }
-        return 0
+        return when {
+            preA.isEmpty() && preB.isEmpty() -> 0
+            preA.isEmpty() -> 1   // stable > pre-release
+            preB.isEmpty() -> -1  // pre-release < stable
+            else -> preA.compareTo(preB, ignoreCase = true)
+        }
     }
 
     private fun isAllowedUrl(url: String): Boolean =
@@ -240,7 +251,12 @@ object Updater {
     fun cleanupOldUpdates(context: Context) {
         runCatching {
             val dir = File(context.cacheDir, "updates")
-            if (dir.exists()) dir.deleteRecursively()
+            if (!dir.exists()) return
+            val cutoffMs = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            dir.listFiles()?.forEach { f ->
+                if (f.lastModified() < cutoffMs) f.deleteRecursively()
+            }
+            if (dir.listFiles().isNullOrEmpty()) dir.delete()
         }
     }
 

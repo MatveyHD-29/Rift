@@ -53,12 +53,17 @@ type actionInput struct {
 
 func (app *application) getState(w http.ResponseWriter, _ *http.Request) {
 	app.mu.Lock()
-	defer app.mu.Unlock()
 	ensureRouting(&app.state.Routing)
-	configuration := compile(app.state, 10808, 9090, "preview")
-	view := app.state
+	if !app.previewValid || app.previewGen != app.stateGen {
+		app.previewCached = compile(app.state, 10808, 9090, "preview")
+		app.previewGen = app.stateGen
+		app.previewValid = true
+	}
+	configuration := app.previewCached
+	view := cloneState(app.state)
+	app.mu.Unlock()
+
 	view.AutoStart = getAutoStart()
-	view.Profiles = slices.Clone(view.Profiles)
 	for index := range view.Profiles {
 		p := &view.Profiles[index]
 		proj := object{"type": p.Outbound["type"], "server": p.Outbound["server"], "server_port": p.Outbound["server_port"]}
@@ -67,7 +72,6 @@ func (app *application) getState(w http.ResponseWriter, _ *http.Request) {
 		}
 		p.Outbound = proj
 	}
-	view.Subscriptions = slices.Clone(view.Subscriptions)
 	for index := range view.Subscriptions {
 		view.Subscriptions[index].URL = ""
 	}
@@ -304,6 +308,11 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 			respond(w, 400, object{"error": err.Error()})
 			return
 		}
+		app.mu.Lock()
+		autoStart := app.state.AutoStart
+		app.mu.Unlock()
+		_ = setAutoStart(autoStart)
+		_ = app.reloadIfRunning(r.Context())
 		respond(w, 200, imported)
 		return
 	}
@@ -313,6 +322,11 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 			respond(w, 400, object{"error": err.Error()})
 			return
 		}
+		app.mu.Lock()
+		autoStart := app.state.AutoStart
+		app.mu.Unlock()
+		_ = setAutoStart(autoStart)
+		_ = app.reloadIfRunning(r.Context())
 		respond(w, 200, imported)
 		return
 	}
@@ -436,6 +450,7 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Action == "disconnect" {
 		app.mu.Lock()
+		app.connEpoch++
 		if app.connectCancel != nil {
 			app.connectCancel()
 			app.connectCancel = nil
@@ -448,6 +463,70 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 			old.stop()
 		}
 		respond(w, 200, object{"status": "disconnected"})
+		return
+	}
+	if input.Action == "autostart" {
+		// Execute outside app.mu so UAC elevation wait never freezes the backend.
+		if err := setAutoStart(input.Enabled); err != nil {
+			respond(w, 400, object{"error": err.Error()})
+			return
+		}
+		app.mu.Lock()
+		app.state.AutoStart = input.Enabled
+		err := app.save()
+		app.mu.Unlock()
+		if err != nil {
+			respond(w, 500, object{"error": err.Error()})
+			return
+		}
+		respond(w, 200, object{})
+		return
+	}
+	if input.Action == "profile" {
+		app.mu.Lock()
+		newIdx := slices.IndexFunc(app.state.Profiles, func(p profile) bool { return p.ID == input.ID })
+		if newIdx < 0 {
+			app.mu.Unlock()
+			respond(w, 400, object{"error": "сервер не найден"})
+			return
+		}
+		oldIdx := slices.IndexFunc(app.state.Profiles, func(p profile) bool { return p.ID == app.state.ActiveProfile })
+		oldProto := ""
+		if oldIdx >= 0 {
+			oldProto = strings.ToLower(fmt.Sprint(app.state.Profiles[oldIdx].Outbound["type"]))
+		}
+		newProto := strings.ToLower(fmt.Sprint(app.state.Profiles[newIdx].Outbound["type"]))
+		hadFallback := app.state.FallbackProfile != ""
+		app.state.ActiveProfile = input.ID
+		if app.state.FallbackProfile == input.ID {
+			app.state.FallbackProfile = ""
+		}
+		capture := app.state.Capture
+		core := app.core
+		saveErr := app.save()
+		app.mu.Unlock()
+		if saveErr != nil {
+			respond(w, 500, object{"error": saveErr.Error()})
+			return
+		}
+		out := object{}
+		if core != nil && core.running() {
+			needsReload := hadFallback || capture == "tun" ||
+				oldProto == "http" || oldProto == "https" || newProto == "http" || newProto == "https"
+			if !needsReload {
+				if body, err := json.Marshal(object{"name": "node-" + input.ID}); err == nil {
+					if err := core.request(r.Context(), http.MethodPut, "/proxies/proxy", bytes.NewReader(body), nil); err != nil {
+						needsReload = true
+					} else {
+						flushWindowsDNSCache()
+					}
+				}
+			}
+			if needsReload {
+				out["reloaded"] = app.reloadIfRunning(r.Context()) == nil
+			}
+		}
+		respond(w, 200, out)
 		return
 	}
 	if input.Action == "subscription" {
@@ -546,7 +625,12 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 	case "profile-details":
 		return app.profileDetails(input.ID)
 	case "save-profile", "copy-profile":
-		return app.saveProfile(r.Context(), input)
+		res, err := app.saveProfile(r.Context(), input)
+		if err != nil {
+			return nil, err
+		}
+		res["_reload"] = true
+		return res, nil
 	case "start-domain-record":
 		if app.core == nil || !app.core.running() || app.core.recorder == nil {
 			return nil, fmt.Errorf("сначала подключите Rift")
@@ -624,11 +708,6 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 			return nil, err
 		}
 		return object{"added": len(input.Entries), "_reload": true}, nil
-	case "open-browser":
-		if app.core == nil || !app.core.running() {
-			return nil, fmt.Errorf("Подключите Rift, чтобы открыть браузер через прокси")
-		}
-		return out, openProxiedBrowser(app.dir, app.core.port, "https://gemini.google.com/app")
 	case "quit":
 		time.AfterFunc(150*time.Millisecond, func() {
 			select {
@@ -641,11 +720,16 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if !contains([]string{"local", "system", "tun"}, input.Value) {
 			return nil, fmt.Errorf("неизвестный режим захвата")
 		}
+		if input.Value == "tun" && runtime.GOOS == "windows" && !isAdmin() && app.core != nil && app.core.running() {
+			return nil, fmt.Errorf("для переключения на TUN отключите VPN и запустите подключение с правами администратора")
+		}
 		app.state.Capture = input.Value
 		if err := app.save(); err != nil {
 			return nil, err
 		}
-		out["_reload"] = true
+		if !(input.Value == "tun" && runtime.GOOS == "windows" && !isAdmin()) {
+			out["_reload"] = true
+		}
 		return out, nil
 	case "mode":
 		if !contains([]string{"proxy", "rules"}, input.Value) {
@@ -676,15 +760,15 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		}
 		app.state.Theme = input.Value
 		app.state.AppIcon = input.Value
-		if activeNativeUI != nil {
-			activeNativeUI.setTheme(input.Value == "dark")
-			activeNativeUI.setAppIcon(input.Value)
+		if ui := getActiveNativeUI(); ui != nil {
+			ui.setTheme(input.Value == "dark")
+			ui.setAppIcon(input.Value)
 		}
-	case "autostart":
-		if err := setAutoStart(input.Enabled); err != nil {
-			return nil, err
+	case "speed-unit":
+		if input.Value != "bits" && input.Value != "bytes" {
+			return nil, fmt.Errorf("некорректная единица скорости")
 		}
-		app.state.AutoStart = input.Enabled
+		app.state.SpeedUnit = input.Value
 	case "sub-update-hours":
 		if !contains([]string{"0", "1", "3", "6", "12", "24"}, fmt.Sprintf("%d", input.Hours)) {
 			return nil, fmt.Errorf("некорректный интервал обновления")
@@ -697,8 +781,8 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 			return nil, fmt.Errorf("неизвестный стиль иконки")
 		}
 		app.state.AppIcon = input.Value
-		if activeNativeUI != nil {
-			activeNativeUI.setAppIcon(input.Value)
+		if ui := getActiveNativeUI(); ui != nil {
+			ui.setAppIcon(input.Value)
 		}
 	case "perf-settings":
 		if input.Perf == nil {
@@ -730,19 +814,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		app.state.StrictRoute = input.Perf.StrictRoute
 		app.state.TUNStack = input.Perf.TUNStack
 		app.state.TUNMTU = input.Perf.TUNMTU
-	case "profile":
-		if slices.IndexFunc(app.state.Profiles, func(p profile) bool { return p.ID == input.ID }) < 0 {
-			return nil, fmt.Errorf("сервер не найден")
-		}
-		app.state.ActiveProfile = input.ID
-		if app.state.FallbackProfile == input.ID {
-			app.state.FallbackProfile = ""
-		}
-		if app.core != nil && app.core.running() {
-			if body, err := json.Marshal(object{"name": "node-" + input.ID}); err == nil {
-				_ = app.core.request(r.Context(), http.MethodPut, "/proxies/proxy", bytes.NewReader(body), nil)
-			}
-		}
+		out["_reload"] = true
 	case "fallback-profile":
 		if input.ID != "" {
 			if slices.IndexFunc(app.state.Profiles, func(p profile) bool { return p.ID == input.ID }) < 0 {
@@ -768,6 +840,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 			app.state.FallbackProfile = ""
 		}
 		app.selectProfile()
+		out["_reload"] = true
 	case "rename-profile":
 		index := slices.IndexFunc(app.state.Profiles, func(p profile) bool { return p.ID == input.ID })
 		newName := strings.TrimSpace(input.Name)
@@ -833,7 +906,11 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 	case "remove-subscription":
 		app.state.Subscriptions = slices.DeleteFunc(app.state.Subscriptions, func(s subscription) bool { return s.ID == input.ID })
 		app.state.Profiles = slices.DeleteFunc(app.state.Profiles, func(p profile) bool { return p.Source == input.ID })
+		if app.state.FallbackProfile != "" && slices.IndexFunc(app.state.Profiles, func(p profile) bool { return p.ID == app.state.FallbackProfile }) < 0 {
+			app.state.FallbackProfile = ""
+		}
 		app.selectProfile()
+		out["_reload"] = true
 	case "quick-rule":
 		fields := strings.SplitN(input.Text, "\n", 2)
 		if len(fields) != 2 || strings.TrimSpace(fields[0]) == "" || strings.TrimSpace(fields[1]) == "" {

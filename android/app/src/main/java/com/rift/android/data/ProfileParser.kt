@@ -38,25 +38,42 @@ object ProfileParser {
         return profiles to rejected
     }
 
-    private val SINGBOX_PROXY_TYPES = setOf(
+    internal val SINGBOX_PROXY_TYPES = setOf(
         "vless", "vmess", "trojan", "shadowsocks", "hysteria", "hysteria2",
-        "tuic", "anytls", "wireguard", "socks", "http", "shadowtls"
+        "tuic", "anytls", "wireguard", "socks", "http", "shadowtls", "naive"
     )
 
-    private fun parseSingBoxOutbound(ob: JSONObject, fallbackName: String = ""): Profile? {
+    internal fun sanitizeImportedOutbound(ob: JSONObject): JSONObject? {
         val type = ob.optString("type").trim().lowercase()
         if (type !in SINGBOX_PROXY_TYPES) return null
         val host = ob.optString("server").trim().trim('[', ']')
         val port = ob.optInt("server_port", 0)
         if (!isValidHost(host) || port !in 1..65535) return null
+        val clean = JSONObject(ob.toString())
+        clean.remove("tag")
+        // Strip local filesystem path keys that could cause arbitrary local file reads (CAN-18)
+        for (nestedKey in listOf("tls", "transport", "multiplex")) {
+            val nested = clean.optJSONObject(nestedKey) ?: continue
+            nested.remove("certificate_path")
+            nested.remove("key_path")
+            nested.optJSONObject("ech")?.remove("config_path")
+        }
+        clean.remove("certificate_path")
+        clean.remove("key_path")
+        return clean
+    }
+
+    private fun parseSingBoxOutbound(ob: JSONObject, fallbackName: String = ""): Profile? {
+        val clean = sanitizeImportedOutbound(ob) ?: return null
+        val type = clean.optString("type").trim().lowercase()
+        val host = clean.optString("server").trim().trim('[', ']')
+        val port = clean.optInt("server_port", 0)
         val tag = ob.optString("tag").trim()
         val name = when {
             fallbackName.isNotBlank() -> fallbackName
             tag.isNotBlank() && !tag.equals("proxy", true) -> tag
             else -> "$host:$port"
         }
-        val clean = JSONObject(ob.toString())
-        clean.remove("tag")
         return Profile(
             name = name,
             originalName = name,
@@ -319,7 +336,12 @@ object ProfileParser {
         }
         val uri = Uri.parse(trimmed)
         val scheme = (uri.scheme ?: "").lowercase()
-        val host = uri.host?.trim()?.trim('[', ']') ?: error("Нет адреса сервера")
+        val rawHost = uri.host?.trim() ?: error("Нет адреса сервера")
+        require(
+            (!rawHost.contains('[') && !rawHost.contains(']')) ||
+                (rawHost.startsWith('[') && rawHost.endsWith(']') && rawHost.count { it == '[' } == 1 && rawHost.count { it == ']' } == 1)
+        ) { "Некорректный адрес сервера" }
+        val host = rawHost.trim('[', ']')
         require(isValidHost(host)) { "Некорректный адрес сервера" }
         val defaultPort = when (scheme) {
             "http" -> 80
@@ -328,7 +350,10 @@ object ProfileParser {
             "wg", "wireguard" -> 51820
             else -> 443
         }
-        val port = if (uri.port > 0) uri.port else defaultPort
+        val rawAuthority = uri.encodedAuthority ?: ""
+        val hasExplicitZeroPort = rawAuthority.endsWith(":0")
+        require(!hasExplicitZeroPort && uri.port != 0) { "Некорректный порт сервера" }
+        val port = if (uri.port == -1) defaultPort else uri.port
         require(port in 1..65535) { "Некорректный порт сервера" }
         val rawName = uri.fragment?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }?.trim()
         val name = if (!rawName.isNullOrEmpty()) rawName else "$host:$port"
@@ -430,6 +455,29 @@ object ProfileParser {
                 out.put("type", "anytls")
                 out.put("password", user)
                 out.put("tls", buildTls(uri, host, true))
+            }
+            "wg", "wireguard" -> {
+                val privKey = user.ifBlank { uri.getQueryParameter("privatekey")?.trim().orEmpty() }
+                val pubKey = (uri.getQueryParameter("publickey") ?: uri.getQueryParameter("peer_public_key") ?: "").trim()
+                require(privKey.isNotEmpty() && pubKey.isNotEmpty()) { "В ссылке WireGuard отсутствуют ключи" }
+                type = "wireguard"
+                out.put("type", "wireguard")
+                out.put("private_key", privKey)
+                out.put("peer_public_key", pubKey)
+                val addrs = (uri.getQueryParameter("address") ?: "10.0.0.2/32")
+                    .split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .map { if ("/" in it) it else if (":" in it) "$it/128" else "$it/32" }
+                out.put("address", JSONArray(addrs.ifEmpty { listOf("10.0.0.2/32") }))
+                val psk = (uri.getQueryParameter("presharedkey") ?: uri.getQueryParameter("psk") ?: "").trim()
+                if (psk.isNotEmpty()) out.put("pre_shared_key", psk)
+                uri.getQueryParameter("mtu")?.toIntOrNull()?.let { if (it in 576..9000) out.put("mtu", it) }
+                val reservedRaw = (uri.getQueryParameter("reserved") ?: "").trim()
+                if (reservedRaw.isNotEmpty()) {
+                    val nums = reservedRaw.split(",").mapNotNull { it.trim().toIntOrNull()?.takeIf { n -> n in 0..255 } }
+                    if (nums.size == 3) out.put("reserved", JSONArray(nums))
+                }
             }
             else -> error("Протокол $scheme не поддерживается")
         }

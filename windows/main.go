@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -52,6 +54,10 @@ type application struct {
 	probeGen      uint64
 	probeTimer    *time.Timer
 	stateGen      uint64
+	connEpoch     uint64
+	previewGen    uint64
+	previewCached compiled
+	previewValid  bool
 	reloadMu      sync.Mutex
 	updateMu      sync.Mutex
 	updateProg    updateProgress
@@ -60,8 +66,8 @@ type application struct {
 func (app *application) setConnStatus(status, errMsg string) {
 	app.connStatus = status
 	app.connError = errMsg
-	if activeNativeUI != nil {
-		activeNativeUI.setStatus(status)
+	if ui := getActiveNativeUI(); ui != nil {
+		ui.setStatus(status)
 	}
 }
 
@@ -177,14 +183,15 @@ func main() {
 	}()
 	address := app.base + "/enter?key=" + app.token
 	instanceFile := filepath.Join(*data, "instance.url")
-	_ = os.WriteFile(instanceFile, []byte(address), 0600)
+	// Store only base URL (never the live auth token) in instance.url for /show reopen pings.
+	_ = os.WriteFile(instanceFile, []byte(app.base), 0600)
 	defer os.Remove(instanceFile)
 	if *addressFile != "" {
 		if err := os.WriteFile(*addressFile, []byte(address), 0600); err != nil {
 			log.Fatal(err)
 		}
 	}
-	fmt.Println("Rift:", address)
+	fmt.Println("Rift:", app.base)
 	fmt.Println("sing-box:", app.binary)
 	stopAuto := make(chan struct{})
 	go app.autoRefreshLoop(stopAuto)
@@ -194,26 +201,25 @@ func main() {
 	}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt)
+	shutdownCh := make(chan struct{})
+	go func() {
+		select {
+		case <-signals:
+		case <-app.closing:
+		}
+		close(shutdownCh)
+		if ui := getActiveNativeUI(); ui != nil {
+			ui.terminate()
+		}
+	}()
 
 	if *visible && runtime.GOOS == "windows" {
-		go func() {
-			select {
-			case <-signals:
-			case <-app.closing:
-			}
-			if activeNativeUI != nil {
-				activeNativeUI.terminate()
-			}
-		}()
 		if !runNativeWindow(app, address, app.state.WindowWidth, app.state.WindowHeight, app.state.Theme != "light", *minimized) {
 			// Fallback if WebView2 Runtime is missing on an older machine
 			if err := openWindow(address, *data, app.state.WindowWidth, app.state.WindowHeight); err != nil {
 				log.Print(err)
 			}
-			select {
-			case <-signals:
-			case <-app.closing:
-			}
+			<-shutdownCh
 		}
 	} else {
 		if *visible {
@@ -221,18 +227,23 @@ func main() {
 				log.Print(err)
 			}
 		}
-		select {
-		case <-signals:
-		case <-app.closing:
-		}
+		<-shutdownCh
 	}
 	close(stopAuto)
 	app.stopProbeEngine()
 	app.mu.Lock()
-	defer app.mu.Unlock()
-	if app.core != nil {
-		app.core.stop()
+	app.connEpoch++
+	if app.connectCancel != nil {
+		app.connectCancel()
+		app.connectCancel = nil
 	}
+	activeCore := app.core
+	app.core = nil
+	app.mu.Unlock()
+	if activeCore != nil {
+		activeCore.stop()
+	}
+	_ = recoverSystemProxy(app.dir)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	_ = server.Shutdown(ctx)
@@ -243,11 +254,14 @@ func reopenRunningInstance(dir string) bool {
 	if err != nil {
 		return false
 	}
-	address := strings.TrimSpace(string(raw))
-	if !strings.HasPrefix(address, "http://127.0.0.1:") {
+	base := strings.TrimSpace(string(raw))
+	if !strings.HasPrefix(base, "http://127.0.0.1:") {
 		return false
 	}
-	showURL := strings.Replace(address, "/enter?", "/show?", 1)
+	showURL := strings.TrimRight(base, "/") + "/show"
+	if strings.Contains(base, "/enter?") {
+		showURL = strings.Replace(base, "/enter?", "/show?", 1)
+	}
 	client := &http.Client{Timeout: 1500 * time.Millisecond}
 	resp, err := client.Get(showURL)
 	if err == nil {
@@ -305,18 +319,70 @@ func randomID() string {
 	return hex.EncodeToString(token)
 }
 
+const dpapiPrefix = "dpapi:"
+
+func protectSecret(plain string) string {
+	if plain == "" || strings.HasPrefix(plain, dpapiPrefix) || runtime.GOOS != "windows" {
+		return plain
+	}
+	enc, err := dpapiProtect([]byte(plain))
+	if err != nil || len(enc) == 0 {
+		return plain
+	}
+	return dpapiPrefix + base64.StdEncoding.EncodeToString(enc)
+}
+
+func unprotectSecret(val string) string {
+	if !strings.HasPrefix(val, dpapiPrefix) || runtime.GOOS != "windows" {
+		return val
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(val, dpapiPrefix))
+	if err != nil {
+		return val
+	}
+	plain, err := dpapiUnprotect(raw)
+	if err != nil {
+		return val
+	}
+	return string(plain)
+}
+
+var secretOutboundFields = []string{"password", "uuid", "private_key", "pre_shared_key"}
+
+func transformStateSecrets(s *state, fn func(string) string) {
+	for i := range s.Profiles {
+		for _, k := range secretOutboundFields {
+			if v, ok := s.Profiles[i].Outbound[k].(string); ok && v != "" {
+				s.Profiles[i].Outbound[k] = fn(v)
+			}
+		}
+	}
+	for i := range s.Subscriptions {
+		if s.Subscriptions[i].URL != "" {
+			s.Subscriptions[i].URL = fn(s.Subscriptions[i].URL)
+		}
+	}
+}
+
 func (app *application) load() error {
-	app.state = state{Mode: "rules", Capture: "system", Routing: defaultRoutingState()}
-	data, err := os.ReadFile(filepath.Join(app.dir, "state.json"))
+	app.state = state{Mode: "rules", Capture: "system", StrictRoute: true, Routing: defaultRoutingState()}
+	statePath := filepath.Join(app.dir, "state.json")
+	data, err := os.ReadFile(statePath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	if err := json.Unmarshal(data, &app.state); err != nil {
-		return err
+		corruptPath := fmt.Sprintf("%s.corrupt.%d", statePath, time.Now().Unix())
+		_ = os.Rename(statePath, corruptPath)
+		log.Printf("повреждённый state.json перемещён в %s: %v", corruptPath, err)
+		app.state = state{Mode: "rules", Capture: "system", StrictRoute: true, Routing: defaultRoutingState()}
+		return nil
 	}
+	transformStateSecrets(&app.state, unprotectSecret)
 	if app.state.Mode != "rules" && app.state.Mode != "proxy" {
 		app.state.Mode = "rules"
 	}
@@ -369,7 +435,10 @@ func writeStateAtomically(dir string, raw []byte, hooks *stateWriteHooks) error 
 
 func (app *application) save() error {
 	app.stateGen++
-	raw, err := json.MarshalIndent(app.state, "", "  ")
+	app.previewValid = false
+	toSave := cloneState(app.state)
+	transformStateSecrets(&toSave, protectSecret)
+	raw, err := json.MarshalIndent(toSave, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -394,12 +463,8 @@ func (app *application) handler() http.Handler {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})
 	mux.HandleFunc("GET /show", func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("key")), []byte(app.token)) != 1 {
-			http.Error(w, "Недоступно", http.StatusForbidden)
-			return
-		}
-		if activeNativeUI != nil {
-			activeNativeUI.show()
+		if ui := getActiveNativeUI(); ui != nil {
+			ui.show()
 		}
 		w.WriteHeader(http.StatusOK)
 	})
@@ -510,20 +575,6 @@ func edgePath() string {
 		}
 	}
 	return ""
-}
-
-func openProxiedBrowser(dir string, port int, address string) error {
-	edge := edgePath()
-	if edge == "" {
-		return fmt.Errorf("Для отдельного окна через прокси нужен Microsoft Edge")
-	}
-	profileDir := filepath.Join(dir, fmt.Sprintf("browser-%d", port))
-	command := exec.Command(edge, "--user-data-dir="+profileDir, "--no-first-run", "--disable-quic",
-		fmt.Sprintf("--proxy-server=http://127.0.0.1:%d", port), address)
-	if err := command.Start(); err != nil {
-		return err
-	}
-	return command.Process.Release()
 }
 
 func configureEdgeProfile(profileDir string) {
@@ -669,6 +720,9 @@ func fetchWithOptions(ctx context.Context, address, userAgent, proxyAddr string)
 	if isForbiddenFetchHost(parsed.Hostname()) {
 		return nil, nil, errForbiddenLocalAddr
 	}
+	if parsed.Scheme != "https" {
+		return nil, nil, fmt.Errorf("поддерживаются только защищённые ссылки HTTPS")
+	}
 	if userAgent == "" {
 		userAgent = "Happ/2.5.0"
 	}
@@ -694,6 +748,9 @@ func fetchWithOptions(ctx context.Context, address, userAgent, proxyAddr string)
 				if err != nil {
 					return err
 				}
+				if u.Scheme != "https" {
+					return fmt.Errorf("перенаправление на незащищённый HTTP запрещено")
+				}
 				if isForbiddenFetchHost(u.Hostname()) {
 					return errForbiddenLocalAddr
 				}
@@ -717,6 +774,19 @@ func fetchWithOptions(ctx context.Context, address, userAgent, proxyAddr string)
 
 	raw, hdr, err := doReq(safeFetchTransport)
 	if err != nil && !errors.Is(err, errForbiddenLocalAddr) && proxyAddr != "" {
+		// Verify resolved IPs are public before falling back to local proxy (prevents proxy-fallback SSRF).
+		if ips, rErr := net.DefaultResolver.LookupNetIP(ctx, "ip", parsed.Hostname()); rErr == nil && len(ips) > 0 {
+			hasPublic := false
+			for _, ip := range ips {
+				if isPublicGlobalAddr(ip) {
+					hasPublic = true
+					break
+				}
+			}
+			if !hasPublic {
+				return nil, nil, errForbiddenLocalAddr
+			}
+		}
 		if pu, parseErr := url.Parse(proxyAddr); parseErr == nil {
 			proxyTr := &http.Transport{
 				Proxy:                 http.ProxyURL(pu),

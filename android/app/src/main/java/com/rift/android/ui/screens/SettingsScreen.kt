@@ -1,6 +1,7 @@
 package com.rift.android.ui.screens
 
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -57,6 +58,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,6 +94,7 @@ internal fun SettingsScreen(
     onImportFull: () -> Unit,
     onExportFull: () -> Unit,
     onChangeLauncherIcon: (String) -> Unit,
+    onConfigChangedWhileConnected: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -99,6 +105,14 @@ internal fun SettingsScreen(
     var pendingApk by remember { mutableStateOf<java.io.File?>(null) }
     val reducedMotion = RiftGlobeConfig.isReducedMotion(context)
     var openSection by rememberSaveable { mutableStateOf("") }
+    val privateDnsHostname = remember {
+        runCatching {
+            val mode = Settings.Global.getString(context.contentResolver, "private_dns_mode")
+            if (mode.equals("hostname", ignoreCase = true)) {
+                Settings.Global.getString(context.contentResolver, "private_dns_specifier").orEmpty()
+            } else null
+        }.getOrNull()
+    }
 
     @Composable
     fun AccordionCard(
@@ -203,6 +217,13 @@ internal fun SettingsScreen(
                             durationMs = 240L,
                             delayMs = 25L
                         )
+                        if (availableUpdate?.available == true) {
+                            Text(
+                                text = "Список изменений на GitHub →",
+                                fontSize = 11.5.sp,
+                                color = p.secondary
+                            )
+                        }
                     }
                     Surface(
                         onClick = {
@@ -341,7 +362,7 @@ internal fun SettingsScreen(
 
         // Accordion 2: Сеть и TUN
         item {
-            val netSub = "${if (state.mode == "proxy") "Всё через VPN" else "Системный VPN (TUN)"} · ${state.pingMode.uppercase()}"
+            val netSub = "${if (state.mode == "proxy") "Всё через VPN" else "По правилам"} · ${state.pingMode.uppercase()}"
             AccordionCard(
                 key = "net",
                 title = "Сеть и TUN",
@@ -359,6 +380,7 @@ internal fun SettingsScreen(
                     selectedKey = if (state.mode == "proxy") "proxy" else "rules",
                     onSelect = { m ->
                         repository.update { it.copy(mode = m) }
+                        onConfigChangedWhileConnected()
                         onNotify("Режим: ${if (m == "proxy") "Всё через VPN" else "По правилам"}")
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -379,6 +401,7 @@ internal fun SettingsScreen(
                     onSelect = { id ->
                         val label = fallbackCandidates.firstOrNull { it.first == id }?.second.orEmpty()
                         repository.update { it.copy(fallbackProfileId = id) }
+                        onConfigChangedWhileConnected()
                         onNotify(if (id.isEmpty()) "Запасной сервер отключён" else "Запасной сервер: $label")
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -406,10 +429,28 @@ internal fun SettingsScreen(
                     onSelect = { key ->
                         val label = dnsOptions.firstOrNull { it.first == key }?.second ?: key
                         repository.update { it.copy(secureDns = key) }
-                        onNotify("DNS: $label (переподключите VPN)")
+                        onConfigChangedWhileConnected()
+                        onNotify("DNS: $label")
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (privateDnsHostname != null) {
+                    Surface(
+                        shape = RoundedCornerShape(RiftRadius.Small),
+                        color = p.warn.copy(alpha = if (p.isDark) 0.14f else 0.10f),
+                        border = BorderStroke(1.dp, p.warn.copy(alpha = 0.40f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val hostSuffix = if (privateDnsHostname.isNotBlank()) " ($privateDnsHostname)" else ""
+                        Text(
+                            text = "В системе включён Частный DNS$hostSuffix — он может обходить DNS-правила Rift и вызывать утечки. Для корректной маршрутизации переведите его в «Авто» или «Выкл» в настройках Android.",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = p.ink,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                }
                 HorizontalDivider(color = p.lineSubtle)
                 SettingInfoHeader(
                     p = p,
@@ -429,7 +470,8 @@ internal fun SettingsScreen(
                     onSelect = { fpKey ->
                         val fpLabel = utlsOptions.firstOrNull { it.first == fpKey }?.second ?: fpKey
                         repository.update { it.copy(utlsFingerprint = fpKey) }
-                        onNotify("uTLS: $fpLabel (переподключите VPN)")
+                        onConfigChangedWhileConnected()
+                        onNotify("uTLS: $fpLabel")
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -445,7 +487,8 @@ internal fun SettingsScreen(
                         checked = state.tlsFragment,
                         onCheckedChange = { enabled ->
                             repository.update { it.copy(tlsFragment = enabled) }
-                            onNotify(if (enabled) "TLS Fragment включён (переподключите VPN)" else "TLS Fragment выключен")
+                            onConfigChangedWhileConnected()
+                            onNotify(if (enabled) "TLS Fragment включён" else "TLS Fragment выключен")
                         }
                     )
                 }
@@ -633,28 +676,39 @@ private fun SettingInfoHeader(
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(title, fontSize = 13.5.sp, color = p.ink)
-            Surface(
-                onClick = { expanded = !expanded },
-                shape = CircleShape,
-                color = if (expanded) p.elevated else Color.Transparent,
-                border = BorderStroke(1.dp, if (expanded) p.lineStrong else p.line),
-                modifier = Modifier.size(18.dp)
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .semantics {
+                        contentDescription = "Подробнее: $title"
+                        role = Role.Button
+                    }
+                    .clickable { expanded = !expanded },
+                contentAlignment = Alignment.Center
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "i",
-                        fontSize = 11.sp,
-                        lineHeight = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (expanded) p.ink else p.muted,
-                        style = androidx.compose.ui.text.TextStyle(
-                            platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                Surface(
+                    shape = CircleShape,
+                    color = if (expanded) p.elevated else p.input,
+                    border = BorderStroke(1.dp, if (expanded) p.accent else p.lineStrong),
+                    modifier = Modifier.size(20.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "i",
+                            fontSize = 11.5.sp,
+                            lineHeight = 11.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = if (expanded) p.ink else p.secondary,
+                            style = androidx.compose.ui.text.TextStyle(
+                                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                            )
                         )
-                    )
+                    }
                 }
             }
         }

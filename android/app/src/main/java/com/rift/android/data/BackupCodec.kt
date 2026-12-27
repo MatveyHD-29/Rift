@@ -94,6 +94,7 @@ internal object BackupCodec {
             .put("theme", s.theme)
             .put("appIcon", s.appIcon)
             .put("speedUnit", s.speedUnit)
+            .put("textAnimation", s.textAnimation)
             .put("secureDns", s.secureDns)
             .put("utlsFingerprint", s.utlsFingerprint)
             .put("tlsFragment", s.tlsFragment)
@@ -133,12 +134,14 @@ internal object BackupCodec {
             val obStr = obObj?.toString() ?: o.optString("outboundJson")
             if (obStr.isBlank()) continue
             val parsedOb = runCatching { JSONObject(obStr) }.getOrNull() ?: continue
-            val type = o.optString("type").ifBlank { parsedOb.optString("type", "proxy") }
-            val server = o.optString("server").ifBlank { parsedOb.optString("server") }
-            val port = if (o.has("serverPort")) o.optInt("serverPort") else parsedOb.optInt("server_port", 443)
+            val sanitizedOb = ProfileParser.sanitizeImportedOutbound(parsedOb) ?: continue
+            val type = sanitizedOb.optString("type", "proxy").lowercase()
+            val server = sanitizedOb.optString("server")
+            val port = sanitizedOb.optInt("server_port", 443)
+            val rawId = o.optString("id").replace(Regex("[^a-zA-Z0-9_-]"), "").take(64)
             profiles.add(
                 Profile(
-                    id = o.optString("id").ifBlank { UUID.randomUUID().toString().replace("-", "").take(16) },
+                    id = rawId.ifBlank { UUID.randomUUID().toString().replace("-", "").take(16) },
                     name = o.optString("name", "$server:$port"),
                     originalName = o.optString("originalName"),
                     customName = o.optBoolean("customName"),
@@ -146,7 +149,7 @@ internal object BackupCodec {
                     type = type,
                     server = server,
                     serverPort = port,
-                    outboundJson = obStr
+                    outboundJson = sanitizedOb.toString()
                 )
             )
         }
@@ -221,10 +224,17 @@ internal object BackupCodec {
                     activeProfileId = nextActive,
                     fallbackProfileId = nextFallback,
                     mode = pickStr("mode", s.mode).let { if (it == "proxy") "proxy" else "rules" },
-                    theme = pickStr("theme", s.theme),
-                    appIcon = pickStr("appIcon", s.appIcon),
-                    speedUnit = pickStr("speedUnit", s.speedUnit),
-                    secureDns = pickStr("secureDns", s.secureDns),
+                    theme = pickStr("theme", s.theme).let { if (it in setOf("dark", "light")) it else s.theme },
+                    appIcon = pickStr("appIcon", s.appIcon).let { if (it in setOf("dark", "light")) it else s.appIcon },
+                    speedUnit = pickStr("speedUnit", s.speedUnit).let { if (it in setOf("bytes", "bits")) it else s.speedUnit },
+                    textAnimation = when {
+                        settingsObj?.has("textAnimation") == true -> settingsObj.optBoolean("textAnimation")
+                        root.has("textAnimation") -> root.optBoolean("textAnimation")
+                        else -> s.textAnimation
+                    },
+                    secureDns = pickStr("secureDns", s.secureDns).let {
+                        if (it in setOf("auto", "cloudflare-doh", "google-doh", "quad9-doh", "adguard-doh", "cloudflare-dot", "google-dot", "udp")) it else s.secureDns
+                    },
                     utlsFingerprint = pickStr("utlsFingerprint", s.utlsFingerprint).lowercase().let {
                         if (it in setOf("chrome", "firefox", "safari", "off")) it else s.utlsFingerprint
                     },
@@ -239,7 +249,7 @@ internal object BackupCodec {
                         else -> s.subUpdateHours
                     },
                     pingMode = androidObj?.optString("pingMode")?.takeIf { it == "urltest" || it == "tcp" } ?: s.pingMode,
-                    appFilterMode = androidObj?.optString("appFilterMode")?.takeIf { it.isNotBlank() } ?: s.appFilterMode,
+                    appFilterMode = androidObj?.optString("appFilterMode")?.takeIf { it in setOf("all", "bypass", "only") } ?: s.appFilterMode,
                     selectedApps = if (appsArr != null) importedApps.toList() else s.selectedApps,
                     routing = importedRouting ?: s.routing
                 )

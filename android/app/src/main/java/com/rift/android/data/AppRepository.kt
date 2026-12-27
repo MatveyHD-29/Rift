@@ -3,7 +3,11 @@ package com.rift.android.data
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import com.rift.android.vpn.ClashApiClient
+import com.rift.android.vpn.RiftVpnService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -21,8 +25,11 @@ import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.ServerSocket
 import java.net.URL
+import java.security.KeyStore
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.UUID
@@ -30,6 +37,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 class AppRepository(private val context: Context) {
 
@@ -123,21 +134,37 @@ class AppRepository(private val context: Context) {
         val clean = newName.trim()
         if (clean.isEmpty()) error("Укажите название сервера")
         update { s ->
-            s.copy(profiles = s.profiles.map { p ->
+            val oldName = s.profiles.find { it.id == id }?.name.orEmpty()
+            val nextProfiles = s.profiles.map { p ->
                 if (p.id != id) p else {
                     val orig = p.originalName.ifEmpty { p.name }
                     p.copy(name = clean, originalName = orig, customName = clean != orig)
                 }
-            })
+            }
+            val nextRouting = if (oldName.isNotEmpty() && oldName != clean) {
+                s.routing.copy(groups = s.routing.groups.map { g ->
+                    if (g.policy.equals(oldName, ignoreCase = true)) g.copy(policy = clean) else g
+                })
+            } else s.routing
+            s.copy(profiles = nextProfiles, routing = nextRouting)
         }
     }
 
     fun resetProfileName(id: String) {
         update { s ->
-            s.copy(profiles = s.profiles.map { p ->
+            val target = s.profiles.find { it.id == id }
+            val oldName = target?.name.orEmpty()
+            val origName = target?.originalName.orEmpty()
+            val nextProfiles = s.profiles.map { p ->
                 if (p.id != id || p.originalName.isEmpty()) p
                 else p.copy(name = p.originalName, customName = false)
-            })
+            }
+            val nextRouting = if (oldName.isNotEmpty() && origName.isNotEmpty() && oldName != origName) {
+                s.routing.copy(groups = s.routing.groups.map { g ->
+                    if (g.policy.equals(oldName, ignoreCase = true)) g.copy(policy = origName) else g
+                })
+            } else s.routing
+            s.copy(profiles = nextProfiles, routing = nextRouting)
         }
     }
 
@@ -145,7 +172,8 @@ class AppRepository(private val context: Context) {
         update { s ->
             val next = s.profiles.filterNot { it.id == id }
             val nextActive = if (s.activeProfileId == id) next.firstOrNull()?.id ?: "" else s.activeProfileId
-            s.copy(profiles = next, activeProfileId = nextActive)
+            val nextFallback = if (s.fallbackProfileId == id || s.fallbackProfileId == nextActive) "" else s.fallbackProfileId
+            s.copy(profiles = next, activeProfileId = nextActive, fallbackProfileId = nextFallback)
         }
     }
 
@@ -161,10 +189,12 @@ class AppRepository(private val context: Context) {
         update { s ->
             val nextProfiles = s.profiles.filterNot { it.source == id }
             val nextActive = if (nextProfiles.any { it.id == s.activeProfileId }) s.activeProfileId else nextProfiles.firstOrNull()?.id ?: ""
+            val nextFallback = if (nextProfiles.any { it.id == s.fallbackProfileId } && s.fallbackProfileId != nextActive) s.fallbackProfileId else ""
             s.copy(
                 subscriptions = s.subscriptions.filterNot { it.id == id },
                 profiles = nextProfiles,
-                activeProfileId = nextActive
+                activeProfileId = nextActive,
+                fallbackProfileId = nextFallback
             )
         }
     }
@@ -324,17 +354,19 @@ class AppRepository(private val context: Context) {
             val isActive = profile.id == _state.value.activeProfileId
 
             val result = runCatching {
-                val ms = if (vpnConnected) {
+                if (vpnConnected) {
                     val activeMs = if (isActive) vpnProbe!!.measureActiveUnifiedDelay() else 0
-                    if (activeMs > 0) activeMs else vpnProbe!!.measureProxyDelay("node-${profile.id}")
+                    val ms = if (activeMs > 0) activeMs else vpnProbe!!.measureProxyDelay("node-${profile.id}")
+                    if (ms > 0) {
+                        val rtt = measureServerRtt(profile)
+                        val shown = if (rtt in 1 until ms) rtt else ms
+                        "$shown мс"
+                    } else "недоступен"
                 } else {
-                    ensureProbeClash()?.measureProxyDelay("node-${profile.id}") ?: 0
-                }
-                if (ms > 0) {
+                    // Disconnected probe uses lightweight TCP RTT without spawning libsingbox.so/libnaive.so (CAN-64)
                     val rtt = measureServerRtt(profile)
-                    val shown = if (rtt in 1 until ms) rtt else ms
-                    "$shown мс"
-                } else "недоступен"
+                    if (rtt > 0) "$rtt мс" else "недоступен"
+                }
             }.getOrDefault("недоступен")
             _pings.value = _pings.value + (profile.id to result)
             result
@@ -368,6 +400,7 @@ class AppRepository(private val context: Context) {
      * or raw server links.
      */
     fun importFullContent(fileName: String, content: String): String {
+        require(content.length <= 5 * 1024 * 1024) { "Файл резервной копии превышает 5 МБ" }
         val trimmed = content.trim()
         if (trimmed.isEmpty()) error("Файл пустой")
 
@@ -453,46 +486,113 @@ class AppRepository(private val context: Context) {
         val hwid = deviceHwid()
         val model = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifEmpty { "Android" }
         val osVer = Build.VERSION.RELEASE?.ifBlank { "14" } ?: "14"
-        var current = urlStr
-        for (redirect in 0..4) {
-            val targetUrl = validateRemoteUrl(current)
-            val conn = (targetUrl.openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 10000
-                readTimeout = 15000
-                setRequestProperty("User-Agent", userAgent)
-                setRequestProperty("x-hwid", hwid)
-                setRequestProperty("x-device-os", "Android")
-                setRequestProperty("x-ver-os", osVer)
-                setRequestProperty("x-device-model", model)
-                setRequestProperty("Accept", "*/*")
+
+        fun executeRequest(useActiveProxy: Boolean): Triple<String, String, String> {
+            var current = urlStr
+            for (redirect in 0..4) {
+                val targetUrl = validateRemoteUrl(current)
+                val conn = if (useActiveProxy && RiftVpnService.activeProxyPort > 0) {
+                    val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", RiftVpnService.activeProxyPort))
+                    (targetUrl.openConnection(proxy) as HttpURLConnection).apply {
+                        val u = RiftVpnService.activeProxyUser
+                        val p = RiftVpnService.activeProxyPass
+                        if (u.isNotEmpty() && p.isNotEmpty()) {
+                            val token = Base64.encodeToString("$u:$p".toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                            setRequestProperty("Proxy-Authorization", "Basic $token")
+                        }
+                    }
+                } else {
+                    (targetUrl.openConnection() as HttpURLConnection)
+                }.apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 10000
+                    readTimeout = 15000
+                    setRequestProperty("User-Agent", userAgent)
+                    setRequestProperty("x-hwid", hwid)
+                    setRequestProperty("x-device-os", "Android")
+                    setRequestProperty("x-ver-os", osVer)
+                    setRequestProperty("x-device-model", model)
+                    setRequestProperty("Accept", "*/*")
+                }
+                try {
+                    val code = conn.responseCode
+                    if (code in listOf(301, 302, 303, 307, 308)) {
+                        val loc = conn.getHeaderField("Location")
+                        if (loc.isNullOrBlank()) error("Пустой редирект от сервера подписки")
+                        current = URL(targetUrl, loc).toString()
+                        continue
+                    }
+                    if (code !in 200..299) {
+                        error("Сервер подписки вернул HTTP $code")
+                    }
+                    val body = GeoIpStore.readLimitedUtf8(conn.inputStream, 8 * 1024 * 1024)
+                    val usage = conn.getHeaderField("Subscription-Userinfo") ?: ""
+                    val title = decodeProfileTitle(conn.getHeaderField("Profile-Title"))
+                    return Triple(body, usage, title)
+                } finally {
+                    conn.disconnect()
+                }
             }
-            try {
-                val code = conn.responseCode
-                if (code in listOf(301, 302, 303, 307, 308)) {
-                    val loc = conn.getHeaderField("Location")
-                    if (loc.isNullOrBlank()) error("Пустой редирект от сервера подписки")
-                    current = URL(targetUrl, loc).toString()
-                    continue
-                }
-                if (code !in 200..299) {
-                    error("Сервер подписки вернул HTTP $code")
-                }
-                val body = GeoIpStore.readLimitedUtf8(conn.inputStream, 8 * 1024 * 1024)
-                val usage = conn.getHeaderField("Subscription-Userinfo") ?: ""
-                val title = decodeProfileTitle(conn.getHeaderField("Profile-Title"))
-                return Triple(body, usage, title)
-            } finally {
-                conn.disconnect()
+            error("Слишком много перенаправлений от сервера подписки")
+        }
+
+        return try {
+            executeRequest(useActiveProxy = false)
+        } catch (directErr: Throwable) {
+            if (RiftVpnService.runtime.value.connected && RiftVpnService.activeProxyPort > 0) {
+                runCatching { executeRequest(useActiveProxy = true) }.getOrElse { throw directErr }
+            } else {
+                throw directErr
             }
         }
-        error("Слишком много перенаправлений от сервера подписки")
+    }
+
+    private fun getOrCreateStateKey(): SecretKey? = runCatching {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey("RiftStateKey", null) as? SecretKey) ?: run {
+            val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            gen.init(
+                KeyGenParameterSpec.Builder("RiftStateKey", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+            )
+            gen.generateKey()
+        }
+    }.getOrNull()
+
+    private fun readStateText(): String {
+        val raw = stateFile.readText(Charsets.UTF_8)
+        if (!raw.startsWith("RIFTENC1:")) return raw
+        val key = getOrCreateStateKey() ?: error("Недоступен ключ шифрования состояния")
+        val blob = Base64.decode(raw.removePrefix("RIFTENC1:"), Base64.NO_WRAP)
+        require(blob.size > 12) { "Повреждённый файл состояния" }
+        val iv = blob.copyOfRange(0, 12)
+        val ct = blob.copyOfRange(12, blob.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(ct), Charsets.UTF_8)
+    }
+
+    private fun writeStateText(jsonText: String): String {
+        val key = getOrCreateStateKey() ?: return jsonText
+        return runCatching {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val ct = cipher.doFinal(jsonText.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(iv.size + ct.size)
+            System.arraycopy(iv, 0, combined, 0, iv.size)
+            System.arraycopy(ct, 0, combined, iv.size, ct.size)
+            "RIFTENC1:" + Base64.encodeToString(combined, Base64.NO_WRAP)
+        }.getOrDefault(jsonText)
     }
 
     private fun load(): AppState {
         if (!stateFile.exists()) return AppState()
         return runCatching {
-            val root = JSONObject(stateFile.readText())
+            val root = JSONObject(readStateText())
             val profiles = mutableListOf<Profile>()
             val pArr = root.optJSONArray("profiles") ?: JSONArray()
             for (i in 0 until pArr.length()) {
@@ -600,7 +700,7 @@ class AppRepository(private val context: Context) {
         }
         root.put("profiles", pArr).put("subscriptions", sArr)
         val tmp = File(context.filesDir, "state.json.tmp")
-        tmp.writeText(root.toString(2))
+        tmp.writeText(writeStateText(root.toString(2)), Charsets.UTF_8)
         if (!tmp.renameTo(stateFile)) {
             tmp.copyTo(stateFile, overwrite = true)
             tmp.delete()

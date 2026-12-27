@@ -3,39 +3,52 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 const (
-	appVersion = "1.0.0.11"
+	appVersion = "1.0.1.0"
 	githubRepo = "MatveyHD-29/Rift"
 )
 
-func openExternalURL(url string) {
-	url = strings.TrimSpace(url)
-	if !strings.HasPrefix(url, "https://") {
+// Optional hex-encoded Ed25519 public key (64 hex chars) for verifying SHA256SUMS.txt.sig.
+// Set via -ldflags "-X main.releaseVerifyPubKeyHex=..." when release signing is enabled.
+var releaseVerifyPubKeyHex = ""
+
+func openExternalURL(rawURL string) {
+	rawURL = strings.TrimSpace(rawURL)
+	if !strings.HasPrefix(rawURL, "https://") {
 		return
 	}
+	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
-		cmd := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url)
-		_ = cmd.Start()
+		cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", rawURL)
 	case "darwin":
-		_ = exec.Command("open", url).Start()
+		cmd = exec.Command("open", rawURL)
 	default:
-		_ = exec.Command("xdg-open", url).Start()
+		cmd = exec.Command("xdg-open", rawURL)
+	}
+	if err := cmd.Start(); err == nil && cmd.Process != nil {
+		_ = cmd.Process.Release()
 	}
 }
 
@@ -46,20 +59,38 @@ type updateInfo struct {
 	ReleaseURL     string `json:"releaseUrl,omitempty"`
 	DownloadURL    string `json:"downloadUrl,omitempty"`
 	SHA256URL      string `json:"sha256Url,omitempty"`
+	SignatureURL   string `json:"signatureUrl,omitempty"`
 	Notes          string `json:"notes,omitempty"`
 }
 
+func splitSemverParts(v string) ([]int, string) {
+	s := strings.TrimSpace(v)
+	if len(s) > 0 && (s[0] == 'v' || s[0] == 'V') {
+		s = s[1:]
+	}
+	// Strip build metadata (+...) before parsing core and pre-release.
+	s, _, _ = strings.Cut(s, "+")
+	core, pre, _ := strings.Cut(s, "-")
+	raw := strings.Split(core, ".")
+	nums := make([]int, len(raw))
+	for i, part := range raw {
+		n, _ := strconv.Atoi(part)
+		nums[i] = n
+	}
+	return nums, pre
+}
+
 func compareSemver(a, b string) int {
-	pa := strings.Split(strings.TrimPrefix(strings.TrimSpace(a), "v"), ".")
-	pb := strings.Split(strings.TrimPrefix(strings.TrimSpace(b), "v"), ".")
+	pa, preA := splitSemverParts(a)
+	pb, preB := splitSemverParts(b)
 	n := max(len(pa), len(pb))
 	for i := 0; i < n; i++ {
 		va, vb := 0, 0
 		if i < len(pa) {
-			va, _ = strconv.Atoi(strings.SplitN(pa[i], "-", 2)[0])
+			va = pa[i]
 		}
 		if i < len(pb) {
-			vb, _ = strconv.Atoi(strings.SplitN(pb[i], "-", 2)[0])
+			vb = pb[i]
 		}
 		if va != vb {
 			if va < vb {
@@ -68,7 +99,16 @@ func compareSemver(a, b string) int {
 			return 1
 		}
 	}
-	return 0
+	switch {
+	case preA == "" && preB == "":
+		return 0
+	case preA == "" && preB != "":
+		return 1
+	case preA != "" && preB == "":
+		return -1
+	default:
+		return strings.Compare(preA, preB)
+	}
 }
 
 func checkForUpdate(ctx context.Context) (updateInfo, error) {
@@ -104,7 +144,10 @@ func checkForUpdate(ctx context.Context) (updateInfo, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release); err != nil {
 		return info, err
 	}
-	latest := strings.TrimPrefix(strings.TrimSpace(release.TagName), "v")
+	latest := strings.TrimSpace(release.TagName)
+	if len(latest) > 0 && (latest[0] == 'v' || latest[0] == 'V') {
+		latest = latest[1:]
+	}
 	if latest == "" {
 		return info, nil
 	}
@@ -116,15 +159,61 @@ func checkForUpdate(ctx context.Context) (updateInfo, error) {
 			info.DownloadURL = asset.BrowserDownloadURL
 		} else if strings.EqualFold(asset.Name, "SHA256SUMS.txt") {
 			info.SHA256URL = asset.BrowserDownloadURL
+		} else if strings.EqualFold(asset.Name, "SHA256SUMS.txt.sig") {
+			info.SignatureURL = asset.BrowserDownloadURL
 		}
 	}
-	info.Available = compareSemver(appVersion, latest) < 0 && info.DownloadURL != ""
+	info.Available = compareSemver(appVersion, latest) < 0 && info.DownloadURL != "" && info.SHA256URL != ""
 	return info, nil
 }
 
 func isAllowedUpdateURL(raw string) bool {
-	return strings.HasPrefix(raw, "https://github.com/"+githubRepo+"/releases/download/") ||
-		strings.HasPrefix(raw, "https://objects.githubusercontent.com/")
+	if raw == "" || strings.Contains(raw, "..") || strings.Contains(raw, "\\") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || u.Port() != "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	cleaned := path.Clean(u.Path)
+	switch host {
+	case "github.com":
+		prefix := "/" + githubRepo + "/releases/download/"
+		return strings.HasPrefix(u.Path, prefix) && strings.HasPrefix(cleaned, prefix)
+	case "objects.githubusercontent.com",
+		"release-assets.githubusercontent.com",
+		"github-releases.githubusercontent.com":
+		return u.Path != "" && u.Path != "/" && cleaned != "/"
+	default:
+		return false
+	}
+}
+
+func verifyReleaseSignature(sumsBody, sigBytes []byte, pubKeyHex string) error {
+	pubKeyHex = strings.TrimSpace(pubKeyHex)
+	if pubKeyHex == "" {
+		return nil
+	}
+	pub, err := hex.DecodeString(pubKeyHex)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return fmt.Errorf("некорректный встроенный открытый ключ проверки подписи")
+	}
+	sig := sigBytes
+	if len(sig) != ed25519.SignatureSize {
+		trimmed := strings.TrimSpace(string(sigBytes))
+		if decoded, err := hex.DecodeString(trimmed); err == nil && len(decoded) == ed25519.SignatureSize {
+			sig = decoded
+		} else if decoded, err := base64.StdEncoding.DecodeString(trimmed); err == nil && len(decoded) == ed25519.SignatureSize {
+			sig = decoded
+		} else {
+			return fmt.Errorf("некорректный формат подписи SHA256SUMS.txt.sig")
+		}
+	}
+	if !ed25519.Verify(ed25519.PublicKey(pub), sumsBody, sig) {
+		return fmt.Errorf("подпись Ed25519 для SHA256SUMS.txt недействительна")
+	}
+	return nil
 }
 
 func parseSHA256Sums(content, filename string) (string, bool) {
@@ -154,6 +243,13 @@ func parseSHA256Sums(content, filename string) (string, bool) {
 }
 
 func verifyUpdateFile(path, expectedHex string, minSize int64) error {
+	expectedHex = strings.TrimSpace(expectedHex)
+	if len(expectedHex) != 64 {
+		return fmt.Errorf("отсутствует или некорректна контрольная сумма SHA-256")
+	}
+	if _, err := hex.DecodeString(expectedHex); err != nil {
+		return fmt.Errorf("некорректная контрольная сумма SHA-256")
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -170,9 +266,6 @@ func verifyUpdateFile(path, expectedHex string, minSize int64) error {
 	if _, err := io.ReadFull(f, magic[:]); err != nil || magic[0] != 'M' || magic[1] != 'Z' {
 		return fmt.Errorf("файл обновления не является исполняемым файлом Windows (PE)")
 	}
-	if expectedHex == "" {
-		return nil
-	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
@@ -181,7 +274,7 @@ func verifyUpdateFile(path, expectedHex string, minSize int64) error {
 		return err
 	}
 	actual := hex.EncodeToString(h.Sum(nil))
-	if !strings.EqualFold(actual, strings.TrimSpace(expectedHex)) {
+	if !strings.EqualFold(actual, expectedHex) {
 		return fmt.Errorf("контрольная сумма SHA-256 не совпадает (ожидалось %s, получено %s)", expectedHex[:12], actual[:12])
 	}
 	return nil
@@ -238,7 +331,7 @@ func (app *application) startWindowsUpdate(info updateInfo) {
 	app.updateProg = updateProgress{
 		Active:  true,
 		Version: info.LatestVersion,
-		Stage:   "disconnecting",
+		Stage:   "downloading",
 		Percent: 0,
 	}
 	app.updateMu.Unlock()
@@ -253,6 +346,42 @@ func (app *application) startWindowsUpdate(info updateInfo) {
 			})
 		}
 	}()
+}
+
+func collectPreservedRelaunchArgs(argv []string) []string {
+	var out []string
+	for i := 0; i < len(argv); i++ {
+		arg := argv[i]
+		name, val, hasEq := strings.Cut(arg, "=")
+		trimmed := strings.TrimLeft(name, "-")
+		switch trimmed {
+		case "data", "core", "ui":
+			if hasEq {
+				out = append(out, "-"+trimmed+"="+val)
+			} else if i+1 < len(argv) {
+				i++
+				out = append(out, "-"+trimmed, argv[i])
+			}
+		case "minimized":
+			if hasEq {
+				out = append(out, "-minimized="+val)
+			} else {
+				out = append(out, "-minimized")
+			}
+		}
+	}
+	return out
+}
+
+func checkDirWritable(dir string) error {
+	probe, err := os.CreateTemp(dir, ".rift-writecheck-*")
+	if err != nil {
+		return err
+	}
+	name := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(name)
+	return nil
 }
 
 func (app *application) applyWindowsUpdate(ctx context.Context, version, downloadURL, sha256URL string) error {
@@ -275,111 +404,146 @@ func (app *application) applyWindowsUpdate(ctx context.Context, version, downloa
 	exeDir := filepath.Dir(exePath)
 	stagedPath := filepath.Join(exeDir, "Rift.update.exe")
 
-	// Always disconnect VPN first so system proxy/TUN are cleanly restored before downloading and replacing exe.
-	app.setUpdateProgress(updateProgress{Active: true, Version: version, Stage: "disconnecting", Percent: 2})
-	app.mu.Lock()
-	if app.connectCancel != nil {
-		app.connectCancel()
-		app.connectCancel = nil
+	// Verify write permission BEFORE disconnecting VPN or downloading.
+	if err := checkDirWritable(exeDir); err != nil {
+		return fmt.Errorf("нет прав на запись рядом с Rift.exe: %w", err)
 	}
-	if app.core != nil {
-		app.core.stop()
-		app.core = nil
-	}
-	app.setConnStatus("disconnected", "")
-	app.mu.Unlock()
-	_ = recoverSystemProxy(app.dir)
 
-	reqCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	updateClient := &http.Client{
-		Timeout: 180 * time.Second,
+		Transport: safeFetchTransport,
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return fmt.Errorf("слишком много перенаправлений")
 			}
-			if next.URL.Scheme != "https" || isForbiddenFetchHost(next.URL.Hostname()) {
+			if !isAllowedUpdateURL(next.URL.String()) {
 				return fmt.Errorf("недопустимый источник обновления")
 			}
 			return nil
 		},
 	}
 
-	// Integrity check against corruption/truncation when SHA256SUMS.txt is published in the release.
+	// Download and verify SHA256SUMS.txt + binary BEFORE disconnecting VPN.
 	app.setUpdateProgress(updateProgress{Active: true, Version: version, Stage: "downloading", Percent: 5})
-	expectedSHA256 := ""
-	if sha256URL != "" {
-		sumReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, sha256URL, nil)
-		if err != nil {
-			return err
-		}
-		sumReq.Header.Set("User-Agent", "Rift/"+appVersion)
-		sumResp, err := updateClient.Do(sumReq)
-		if err != nil {
-			return fmt.Errorf("ошибка загрузки SHA256SUMS.txt: %w", err)
-		}
-		sumBody, readErr := io.ReadAll(io.LimitReader(sumResp.Body, 64*1024))
-		_ = sumResp.Body.Close()
-		if readErr != nil || sumResp.StatusCode < 200 || sumResp.StatusCode >= 300 {
-			return fmt.Errorf("не удалось прочитать SHA256SUMS.txt (HTTP %d)", sumResp.StatusCode)
-		}
-		digest, ok := parseSHA256Sums(string(sumBody), "Rift.exe")
-		if !ok {
-			return fmt.Errorf("в SHA256SUMS.txt не найдена контрольная сумма для Rift.exe")
-		}
-		expectedSHA256 = digest
-	}
-
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, downloadURL, nil)
+	sumReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, sha256URL, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "Rift/"+appVersion)
-	resp, err := updateClient.Do(req)
+	sumReq.Header.Set("User-Agent", "Rift/"+appVersion)
+	sumResp, err := updateClient.Do(sumReq)
 	if err != nil {
-		return fmt.Errorf("ошибка скачивания обновления: %w", err)
+		return fmt.Errorf("ошибка загрузки SHA256SUMS.txt: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("сервер вернул HTTP %d", resp.StatusCode)
+	sumBody, readErr := io.ReadAll(io.LimitReader(sumResp.Body, 64*1024))
+	_ = sumResp.Body.Close()
+	if readErr != nil || sumResp.StatusCode < 200 || sumResp.StatusCode >= 300 {
+		return fmt.Errorf("не удалось прочитать SHA256SUMS.txt (HTTP %d)", sumResp.StatusCode)
 	}
-	out, err := os.OpenFile(stagedPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
-	if err != nil {
-		return fmt.Errorf("нет прав на запись рядом с Rift.exe: %w", err)
+	if strings.TrimSpace(releaseVerifyPubKeyHex) != "" {
+		sigURL := sha256URL + ".sig"
+		if !isAllowedUpdateURL(sigURL) {
+			return fmt.Errorf("недопустимый источник подписи SHA256SUMS.txt.sig")
+		}
+		sigReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, sigURL, nil)
+		if err != nil {
+			return err
+		}
+		sigReq.Header.Set("User-Agent", "Rift/"+appVersion)
+		sigResp, err := updateClient.Do(sigReq)
+		if err != nil {
+			return fmt.Errorf("ошибка загрузки SHA256SUMS.txt.sig: %w", err)
+		}
+		sigBody, sigReadErr := io.ReadAll(io.LimitReader(sigResp.Body, 4*1024))
+		_ = sigResp.Body.Close()
+		if sigReadErr != nil || sigResp.StatusCode < 200 || sigResp.StatusCode >= 300 {
+			return fmt.Errorf("не удалось прочитать SHA256SUMS.txt.sig (HTTP %d)", sigResp.StatusCode)
+		}
+		if err := verifyReleaseSignature(sumBody, sigBody, releaseVerifyPubKeyHex); err != nil {
+			return err
+		}
 	}
-	pr := &progressReader{
-		r:     io.LimitReader(resp.Body, 64<<20),
-		total: resp.ContentLength,
-		onUpdate: func(read, total int64) {
-			pct := 5
-			if total > 0 {
-				pct = 5 + int((read*85)/total)
-				if pct > 90 {
-					pct = 90
-				}
+	expectedSHA256, ok := parseSHA256Sums(string(sumBody), "Rift.exe")
+	if !ok {
+		return fmt.Errorf("в SHA256SUMS.txt не найдена контрольная сумма для Rift.exe")
+	}
+
+	var downloadedBytes, totalBytes int64
+	var dlErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-reqCtx.Done():
+				return reqCtx.Err()
+			case <-time.After(1500 * time.Millisecond):
 			}
-			app.setUpdateProgress(updateProgress{
-				Active:     true,
-				Version:    version,
-				Stage:      "downloading",
-				Downloaded: read,
-				Total:      total,
-				Percent:    pct,
-			})
-		},
+		}
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, downloadURL, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("User-Agent", "Rift/"+appVersion)
+		resp, err := updateClient.Do(req)
+		if err != nil {
+			dlErr = fmt.Errorf("ошибка скачивания обновления: %w", err)
+			continue
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			_ = resp.Body.Close()
+			dlErr = fmt.Errorf("сервер вернул HTTP %d", resp.StatusCode)
+			if resp.StatusCode >= 500 {
+				continue
+			}
+			return dlErr
+		}
+		out, err := os.OpenFile(stagedPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
+		if err != nil {
+			_ = resp.Body.Close()
+			return fmt.Errorf("нет прав на запись рядом с Rift.exe: %w", err)
+		}
+		pr := &progressReader{
+			r:     io.LimitReader(resp.Body, 128<<20),
+			total: resp.ContentLength,
+			onUpdate: func(read, total int64) {
+				pct := 5
+				if total > 0 {
+					pct = 5 + int((read*85)/total)
+					if pct > 90 {
+						pct = 90
+					}
+				}
+				app.setUpdateProgress(updateProgress{
+					Active:     true,
+					Version:    version,
+					Stage:      "downloading",
+					Downloaded: read,
+					Total:      total,
+					Percent:    pct,
+				})
+			},
+		}
+		_, copyErr := io.Copy(out, pr)
+		closeErr := out.Close()
+		_ = resp.Body.Close()
+		if copyErr != nil || closeErr != nil || (resp.ContentLength > 0 && pr.read != resp.ContentLength) {
+			_ = os.Remove(stagedPath)
+			dlErr = fmt.Errorf("файл обновления повреждён или не скачан полностью")
+			continue
+		}
+		downloadedBytes, totalBytes = pr.read, pr.total
+		dlErr = nil
+		break
 	}
-	_, copyErr := io.Copy(out, pr)
-	closeErr := out.Close()
-	if copyErr != nil || closeErr != nil || (resp.ContentLength > 0 && pr.read != resp.ContentLength) {
-		_ = os.Remove(stagedPath)
-		return fmt.Errorf("файл обновления повреждён или не скачан полностью")
+	if dlErr != nil {
+		return dlErr
 	}
+
 	app.setUpdateProgress(updateProgress{
 		Active:     true,
 		Version:    version,
 		Stage:      "verifying",
-		Downloaded: pr.read,
-		Total:      pr.total,
+		Downloaded: downloadedBytes,
+		Total:      totalBytes,
 		Percent:    94,
 	})
 	if err := verifyUpdateFile(stagedPath, expectedSHA256, 1024*1024); err != nil {
@@ -387,20 +551,39 @@ func (app *application) applyWindowsUpdate(ctx context.Context, version, downloa
 		return err
 	}
 
+	// Disconnect VPN right before atomic replacement so system proxy/TUN are cleanly restored.
 	app.setUpdateProgress(updateProgress{
 		Active:     true,
 		Version:    version,
-		Stage:      "installing",
-		Downloaded: pr.read,
-		Total:      pr.total,
-		Percent:    100,
+		Stage:      "disconnecting",
+		Downloaded: downloadedBytes,
+		Total:      totalBytes,
+		Percent:    96,
 	})
+	app.mu.Lock()
+	if app.connectCancel != nil {
+		app.connectCancel()
+		app.connectCancel = nil
+	}
+	oldCore := app.core
+	app.core = nil
+	app.setConnStatus("disconnected", "")
+	app.mu.Unlock()
+	if oldCore != nil {
+		oldCore.stop()
+	}
+	_ = recoverSystemProxy(app.dir)
 
 	// Launch staged binary directly via CreateProcessW (no .bat, no cmd.exe, no shell quoting)
 	cmd := exec.Command(stagedPath,
 		"-finish-update-pid", strconv.Itoa(os.Getpid()),
 		"-finish-update-target", exePath,
 	)
+	if preserved := collectPreservedRelaunchArgs(os.Args[1:]); len(preserved) > 0 {
+		if enc, err := json.Marshal(preserved); err == nil {
+			cmd.Env = append(os.Environ(), "RIFT_UPDATE_ARGS="+string(enc))
+		}
+	}
 	prepareCore(cmd)
 	if err := cmd.Start(); err != nil {
 		_ = os.Remove(stagedPath)
@@ -408,9 +591,19 @@ func (app *application) applyWindowsUpdate(ctx context.Context, version, downloa
 	}
 	_ = cmd.Process.Release()
 
+	// Only mark "installing" AFTER cmd.Start() succeeds so UI never freezes if launch fails.
+	app.setUpdateProgress(updateProgress{
+		Active:     true,
+		Version:    version,
+		Stage:      "installing",
+		Downloaded: downloadedBytes,
+		Total:      totalBytes,
+		Percent:    100,
+	})
+
 	time.AfterFunc(300*time.Millisecond, func() {
-		if activeNativeUI != nil {
-			activeNativeUI.terminate()
+		if ui := getActiveNativeUI(); ui != nil {
+			ui.terminate()
 		}
 		select {
 		case app.closing <- struct{}{}:
@@ -420,7 +613,64 @@ func (app *application) applyWindowsUpdate(ctx context.Context, version, downloa
 	return nil
 }
 
-func finishWindowsUpdate(parentPID int, targetExe string) error {
+func waitForProcessExit(pid int, timeoutMs uint32) {
+	if pid <= 0 {
+		return
+	}
+	const synchronize = 0x00100000
+	hProc, err := syscall.OpenProcess(synchronize, false, uint32(pid))
+	if err != nil {
+		return
+	}
+	defer syscall.CloseHandle(hProc)
+	_, _ = syscall.WaitForSingleObject(hProc, timeoutMs)
+}
+
+func logUpdateFailure(targetExe string, err error) {
+	if err == nil {
+		return
+	}
+	log.Printf("finishWindowsUpdate failed: %v", err)
+	logPath := filepath.Join(filepath.Dir(targetExe), "rift-update-error.log")
+	line := fmt.Sprintf("[%s] update failed: %v\n", time.Now().Format(time.RFC3339), err)
+	if os.WriteFile(logPath, []byte(line), 0600) != nil {
+		_ = os.WriteFile(filepath.Join(os.TempDir(), "rift-update-error.log"), []byte(line), 0600)
+	}
+}
+
+func copyFileSynced(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(dst)
+		return err
+	}
+	return nil
+}
+
+func finishWindowsUpdate(parentPID int, targetExe string) (retErr error) {
+	defer func() {
+		if retErr != nil {
+			logUpdateFailure(targetExe, retErr)
+		}
+	}()
 	selfPath, err := os.Executable()
 	if err != nil {
 		return err
@@ -434,29 +684,14 @@ func finishWindowsUpdate(parentPID int, targetExe string) error {
 	if !strings.EqualFold(filepath.Dir(absSelf), filepath.Dir(absTarget)) {
 		return fmt.Errorf("целевой файл обновления должен находиться в той же папке")
 	}
-	raw, err := os.ReadFile(absSelf)
-	if err != nil {
-		return err
-	}
+
+	// Wait for the exiting parent process to fully terminate and release its data lock & WebView2 handles.
+	waitForProcessExit(parentPID, 15000)
+
 	newPath := absTarget + ".new"
 	bakPath := absTarget + ".bak"
 	_ = os.Remove(newPath)
-	nf, err := os.OpenFile(newPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
-	if err != nil {
-		return err
-	}
-	if _, err := nf.Write(raw); err != nil {
-		_ = nf.Close()
-		_ = os.Remove(newPath)
-		return err
-	}
-	if err := nf.Sync(); err != nil {
-		_ = nf.Close()
-		_ = os.Remove(newPath)
-		return err
-	}
-	if err := nf.Close(); err != nil {
-		_ = os.Remove(newPath)
+	if err := copyFileSynced(absSelf, newPath); err != nil {
 		return err
 	}
 
@@ -480,14 +715,35 @@ func finishWindowsUpdate(parentPID int, targetExe string) error {
 		return lastErr
 	}
 	if err := os.Rename(newPath, absTarget); err != nil {
-		// Rollback original binary immediately.
-		_ = os.Rename(bakPath, absTarget)
+		// Retry rollback so targetExe is not left missing.
+		for i := 0; i < 10; i++ {
+			if os.Rename(bakPath, absTarget) == nil {
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
 		_ = os.Remove(newPath)
 		return err
 	}
-	// Let the exiting process finish releasing its WebView2 user-data lock before relaunching GUI.
-	time.Sleep(500 * time.Millisecond)
-	relaunch := exec.Command(absTarget, "-cleanup-update", absSelf)
+	_ = os.Remove(bakPath)
+
+	relaunchArgs := []string{"-cleanup-update", absSelf}
+	if rawArgs := os.Getenv("RIFT_UPDATE_ARGS"); rawArgs != "" {
+		var saved []string
+		if json.Unmarshal([]byte(rawArgs), &saved) == nil {
+			relaunchArgs = append(relaunchArgs, collectPreservedRelaunchArgs(saved)...)
+		}
+	}
+	relaunch := exec.Command(absTarget, relaunchArgs...)
+	// Strip internal handoff env var from relaunched process.
+	env := os.Environ()
+	filtered := env[:0]
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "RIFT_UPDATE_ARGS=") {
+			filtered = append(filtered, kv)
+		}
+	}
+	relaunch.Env = filtered
 	if err := relaunch.Start(); err != nil {
 		return err
 	}

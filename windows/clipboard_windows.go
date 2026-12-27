@@ -3,6 +3,7 @@
 package main
 
 import (
+	"runtime"
 	"strings"
 	"syscall"
 	"unicode/utf16"
@@ -16,11 +17,16 @@ var (
 	getClipboardDataProc = user32.NewProc("GetClipboardData")
 	globalLockProc       = clipKernel32.NewProc("GlobalLock")
 	globalUnlockProc     = clipKernel32.NewProc("GlobalUnlock")
+	lstrlenWProc         = clipKernel32.NewProc("lstrlenW")
+	rtlMoveMemoryProc    = clipKernel32.NewProc("RtlMoveMemory")
 )
 
 const cfUnicodeText = 13
 
 func readClipboardText() string {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	r, _, _ := openClipboardProc.Call(0)
 	if r == 0 {
 		return ""
@@ -36,15 +42,16 @@ func readClipboardText() string {
 	}
 	defer globalUnlockProc.Call(h)
 
-	// Read UTF-16 null-terminated string safely up to 256K uint16 (~512 KB)
+	// Read UTF-16 null-terminated string safely up to 256K uint16 (~512 KB) without uintptr->unsafe.Pointer
 	const maxChars = 262144
-	buf := make([]uint16, 0, 256)
-	for i := 0; i < maxChars; i++ {
-		ch := *(*uint16)(unsafe.Pointer(ptr + uintptr(i)*2))
-		if ch == 0 {
-			break
-		}
-		buf = append(buf, ch)
+	n, _, _ := lstrlenWProc.Call(ptr)
+	if n == 0 {
+		return ""
 	}
+	if n > maxChars {
+		n = maxChars
+	}
+	buf := make([]uint16, n)
+	rtlMoveMemoryProc.Call(uintptr(unsafe.Pointer(&buf[0])), ptr, n*2)
 	return strings.TrimSpace(string(utf16.Decode(buf)))
 }

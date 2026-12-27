@@ -8,7 +8,7 @@ function settings() {
     action: "perf-settings",
     perf: {
       debugLog: Boolean(s.debugLog),
-      dnsStrategy: s.dnsStrategy || "prefer_ipv4",
+      dnsStrategy: s.dnsStrategy || "ipv4_only",
       secureDns: s.secureDns || "auto",
       utlsFingerprint: s.utlsFingerprint || "chrome",
       tlsFragment: Boolean(s.tlsFragment),
@@ -34,7 +34,7 @@ function settings() {
   );
   const dnsStrategy = select(
     {prefer_ipv4: "Сначала IPv4 (быстрее на Windows)", ipv4_only: "Только IPv4", prefer_ipv6: "Сначала IPv6"},
-    s.dnsStrategy || "prefer_ipv4",
+    s.dnsStrategy || "ipv4_only",
     value => savePerf({dnsStrategy: value})
   );
   const utlsFp = select(
@@ -56,7 +56,7 @@ function settings() {
   debugLog.addEventListener("change", () => savePerf({debugLog: debugLog.checked}));
   const tunStack = select({mixed: "Mixed (рекомендуется)", system: "System (быстрее для TCP)", gvisor: "gVisor"},
     s.tunStack || "mixed", value => savePerf({tunStack: value}));
-  const tunMtu = select({"1400": "1400 (рекомендуется)", "1500": "1500", "9000": "9000"},
+  const tunMtu = select({"1280": "1280 (мобильный интернет)", "1400": "1400 (рекомендуется)", "1500": "1500", "9000": "9000"},
     String(s.tunMtu || 1400), value => savePerf({tunMtu: Number(value)}));
   const autoStart = element("input");
   autoStart.type = "checkbox";
@@ -164,7 +164,7 @@ function settings() {
     settingWithInfo("Режим подключения", capture, "Системный прокси перенаправляет браузеры и программы без прав администратора. TUN перехватывает весь трафик системы (включая игры и UDP), требуются права администратора. Локальный режим просто открывает прокси на 127.0.0.1."),
     settingWithInfo("Запасной сервер", fallbackSelect, "Если основной сервер перестанет отвечать, Rift автоматически переключит трафик на запасной сервер без обрыва работы."),
     settingWithInfo("Защищённый DNS (DoH / DoT)", secureDns, "Шифрует DNS-запросы через HTTPS или TLS, чтобы провайдер не видел, какие сайты вы открываете, и не мог подменить ответы."),
-    settingWithInfo("Стратегия DNS", dnsStrategy, "Определяет, использовать ли IPv4 и IPv6. Рекомендуется «Предпочитать IPv4» для максимальной стабильности и защиты от утечек IPv6."),
+    settingWithInfo("Стратегия DNS", dnsStrategy, "Определяет, использовать ли IPv4 и IPv6. Рекомендуется «Только IPv4» для максимальной стабильности и защиты от утечек IPv6."),
     settingWithInfo("TLS-отпечаток (uTLS)", utlsFp, "Маскирует TLS-рукопожатие VPN под обычный браузер (Chrome, Firefox или Safari), снижая риск обнаружения системами DPI."),
     settingWithInfo("TLS Fragment", tlsFragment, "Разбивает первый TLS-пакет (ClientHello) на мелкие фрагменты, чтобы обойти фильтры DPI по SNI. Включайте, если сервер блокируется при подключении."),
     settingWithInfo("Строгая маршрутизация TUN", strictRoute, "Блокирует утечки трафика в обход VPN-туннеля в режиме TUN, при этом сохраняя доступ к локальной сети и роутеру."),
@@ -200,6 +200,10 @@ function settings() {
   );
 
   const backupImportBtn = button("Импорт бэкапа", async () => {
+    const hasExisting = (s.profiles || []).length > 0 || (s.subscriptions || []).length > 0;
+    if (hasExisting && !window.confirm("Импорт бэкапа заменит текущие серверы, подписки и правила маршрутизации. Продолжить?")) {
+      return;
+    }
     try {
       const res = await api("/api/action", {action: "import-backup-file"});
       if (res?.cancelled) return;

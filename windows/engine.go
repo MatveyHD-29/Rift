@@ -70,7 +70,7 @@ func (e *engine) testProxyDelay(ctx context.Context, tag string, timeoutMs int) 
 		path := fmt.Sprintf("/proxies/%s/delay?url=%s&timeout=%d", url.PathEscape(tag), url.QueryEscape(ep), timeoutMs)
 		err := e.call(reqCtx, path, &resp)
 		cancel()
-		if err == nil && resp.Delay > 0 {
+		if err == nil && resp.Delay >= 0 {
 			return resp.Delay, nil
 		}
 		if ctx.Err() != nil {
@@ -148,7 +148,7 @@ func freePort() (int, error) {
 	return listener.Addr().(*net.TCPAddr).Port, nil
 }
 
-func (app *application) startEngine(ctx context.Context, s state) (*engine, error) {
+func (app *application) startEngine(ctx context.Context, s state, proxyPort int) (*engine, error) {
 	if s.Capture == "tun" && runtime.GOOS == "windows" && !isAdmin() {
 		return nil, fmt.Errorf("для режима TUN требуются права администратора")
 	}
@@ -174,7 +174,7 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 		recorder:  newDomainRecorder(),
 		apiClient: &http.Client{Transport: apiTransport},
 	}
-	e.port = app.proxyPort
+	e.port = proxyPort
 	if e.port == 0 {
 		e.port, err = freePort()
 	}
@@ -320,7 +320,10 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 			return nil, fmt.Errorf("ядро не открыло локальный интерфейс")
 		case <-ticker.C:
 			var version object
-			if e.call(ctx, "/version", &version) == nil {
+			vCtx, vCancel := context.WithTimeout(ctx, time.Second)
+			vErr := e.call(vCtx, "/version", &version)
+			vCancel()
+			if vErr == nil {
 				if err := e.verifyServerReachable(ctx, s); err != nil {
 					e.stop()
 					return nil, err
@@ -346,6 +349,7 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 					}
 				}
 				e.startedAt = time.Now()
+				flushWindowsDNSCache()
 				go e.streamTraffic()
 				return e, nil
 			}
@@ -354,14 +358,25 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 }
 
 func (e *engine) verifyServerReachable(ctx context.Context, s state) error {
-	if s.ActiveProfile == "" {
+	if len(s.Profiles) == 0 {
 		return nil
 	}
-	primaryTag := "node-" + s.ActiveProfile
+	selectedID := s.ActiveProfile
+	foundSelected := false
+	for _, p := range s.Profiles {
+		if p.ID == selectedID {
+			foundSelected = true
+			break
+		}
+	}
+	if !foundSelected {
+		selectedID = s.Profiles[0].ID
+	}
+	primaryTag := "node-" + selectedID
 	if _, err := e.testProxyDelay(ctx, primaryTag, urlTestTimeoutMs); err == nil {
 		return nil
 	}
-	if s.FallbackProfile != "" && s.FallbackProfile != s.ActiveProfile {
+	if s.FallbackProfile != "" && s.FallbackProfile != selectedID {
 		fallbackTag := "node-" + s.FallbackProfile
 		if _, err := e.testProxyDelay(ctx, fallbackTag, urlTestTimeoutMs); err == nil {
 			return nil
@@ -535,6 +550,7 @@ func (e *engine) stop() {
 	}
 	_ = e.cmd.Process.Kill()
 	<-e.done
+	flushWindowsDNSCache()
 }
 
 func materializeSets(ctx context.Context, dir, cache string, c compiled) error {
@@ -575,7 +591,7 @@ func materializeSets(ctx context.Context, dir, cache string, c compiled) error {
 			}
 			format = "source"
 		}
-		path := filepath.Join(dir, tag+".data")
+		path := filepath.Join(dir, fmt.Sprintf("%x.data", sha256.Sum256([]byte(tag))))
 		if err := os.WriteFile(path, raw, 0600); err != nil {
 			return err
 		}

@@ -22,9 +22,10 @@ def main():
     staging = root / "bundledata"
     staging.mkdir(mode=0o700, exist_ok=True)
     bundle = staging / "runtime.zip"
-    descriptor = os.open(bundle, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    bundle_tmp = staging / "runtime.zip.tmp"
+    bundle_tmp.unlink(missing_ok=True)
     try:
-        with os.fdopen(descriptor, "wb") as stream, zipfile.ZipFile(
+        with open(bundle_tmp, "wb") as stream, zipfile.ZipFile(
             stream, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6
         ) as package:
             package.write(args.core / "sing-box.exe", "sing-box.exe")
@@ -36,9 +37,9 @@ def main():
             package.write(args.gpl, "GPL-3.0.txt")
             package.writestr(
                 "sing-box-SOURCE.txt",
-                "sing-box 1.14.8 upstream binaries and corresponding source\n"
-                "https://github.com/SagerNet/sing-box/releases/tag/v1.14.8\n"
-                "https://github.com/SagerNet/sing-box/tree/v1.14.8\n",
+                "sing-box 1.14.9 upstream binaries and corresponding source\n"
+                "https://github.com/SagerNet/sing-box/releases/tag/v1.14.9\n"
+                "https://github.com/SagerNet/sing-box/tree/v1.14.9\n",
             )
             if args.state:
                 package.write(args.state, "state.json")
@@ -46,6 +47,7 @@ def main():
                 for entry in sorted(args.rule_cache.iterdir()):
                     if entry.is_file():
                         package.write(entry, "rule-cache/" + entry.name)
+        bundle_tmp.replace(bundle)
         output = args.output.resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
         env = os.environ | {"GOOS": "windows", "GOARCH": args.arch, "CGO_ENABLED": "0"}
@@ -62,7 +64,8 @@ def main():
         finally:
             temporary.unlink(missing_ok=True)
     finally:
-        bundle.unlink()
+        bundle_tmp.unlink(missing_ok=True)
+        bundle.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

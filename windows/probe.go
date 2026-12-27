@@ -58,6 +58,36 @@ func (e *engine) probe(ctx context.Context, address string) (object, error) {
 	select {
 	case address := <-localAddr:
 		rule, tag, outbound := probeRoute(e.snapshot(), address)
+		if tag == "" && outbound == "" {
+			// When DebugLog is disabled, fall back to active /connections metadata for route attribution.
+			var conns object
+			if cCtx, cCancel := context.WithTimeout(ctx, time.Second); e.call(cCtx, "/connections", &conns) == nil {
+				cCancel()
+				if list, ok := conns["connections"].([]any); ok {
+					for _, raw := range list {
+						c, _ := raw.(map[string]any)
+						meta, _ := c["metadata"].(map[string]any)
+						host, _ := meta["host"].(string)
+						if strings.EqualFold(host, target.Hostname()) {
+							if rStr, _ := c["rule"].(string); rStr != "" {
+								rule = rStr
+							}
+							if chains, ok := c["chains"].([]any); ok && len(chains) > 0 {
+								if first, _ := chains[0].(string); first != "" {
+									tag = first
+								}
+								if last, _ := chains[len(chains)-1].(string); last != "" {
+									outbound = last
+								}
+							}
+							break
+						}
+					}
+				}
+			} else {
+				cCancel()
+			}
+		}
 		if rule != "" {
 			result["rule"] = rule
 		}

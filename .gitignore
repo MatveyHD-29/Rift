@@ -27,6 +27,7 @@ android/.idea/
 # OS / temp
 .DS_Store
 Thumbs.db
+*.log
 windows/dist/
 windows/bundledata/
 

@@ -211,7 +211,7 @@ window.RouteGlobe = (function () {
     const country = state.country || fallbackCountryName || code;
     const pingMs = findActivePingMs(state);
     if (pingMs > 0) {
-      return `${code || country} · ${pingMs} ms`;
+      return `${code || country} · ${pingMs} мс`;
     }
     return country;
   }

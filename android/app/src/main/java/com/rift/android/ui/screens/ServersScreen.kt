@@ -95,10 +95,13 @@ internal fun ServersScreen(
     val reducedMotion = RiftGlobeConfig.isReducedMotion(context)
     val scope = rememberCoroutineScope()
     var showAddModal by remember { mutableStateOf(false) }
-    var addModalTab by remember { mutableIntStateOf(0) } // 0 = Сервер, 1 = Подписка
     var renameProfileTarget by remember { mutableStateOf<Profile?>(null) }
     var renameSubTarget by remember { mutableStateOf<Subscription?>(null) }
+    var deleteProfileTarget by remember { mutableStateOf<Profile?>(null) }
+    var deleteSubTarget by remember { mutableStateOf<Subscription?>(null) }
     var collapsedSubs by remember { mutableStateOf(setOf<String>()) }
+    var refreshingSubs by remember { mutableStateOf(setOf<String>()) }
+    var search by remember { mutableStateOf("") }
 
     var lastAddTrigger by remember { mutableIntStateOf(addTrigger) }
     LaunchedEffect(addTrigger) {
@@ -108,7 +111,18 @@ internal fun ServersScreen(
         }
     }
 
-    val locals = state.profiles.filter { it.source.isEmpty() }
+    val query = search.trim().lowercase()
+    fun matchesQuery(prof: Profile): Boolean {
+        if (query.isEmpty()) return true
+        val g = geoMap[prof.server]
+        return prof.name.lowercase().contains(query) ||
+            prof.server.lowercase().contains(query) ||
+            prof.shortProto.lowercase().contains(query) ||
+            (g?.country?.lowercase()?.contains(query) == true) ||
+            (g?.city?.lowercase()?.contains(query) == true)
+    }
+
+    val locals = state.profiles.filter { it.source.isEmpty() && matchesQuery(it) }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -116,6 +130,26 @@ internal fun ServersScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp + LocalBottomBarPadding.current)
         ) {
+            if (state.profiles.isNotEmpty()) {
+                item(key = "server-search") {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        placeholder = { Text("Поиск сервера…", fontSize = 13.sp) },
+                        singleLine = true,
+                        colors = rpFieldColors(p),
+                        shape = RoundedCornerShape(RiftRadius.Control),
+                        trailingIcon = if (search.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { search = "" }, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Outlined.Close, "Очистить поиск", tint = p.muted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        } else null,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                    )
+                }
+            }
             if (locals.isNotEmpty()) {
                 item(key = "locals-header") {
                     CipherRevealText(
@@ -139,14 +173,16 @@ internal fun ServersScreen(
                         onClick = { onSelectProfile(prof) },
                         onPing = { scope.launch { repository.pingProfile(prof) } },
                         onRename = { renameProfileTarget = prof },
-                        onDelete = { repository.removeProfile(prof.id) }
+                        onDelete = { deleteProfileTarget = prof }
                     )
                 }
             }
 
             state.subscriptions.forEach { sub ->
-                val subProfiles = state.profiles.filter { it.source == sub.id }
-                val isCollapsed = sub.id in collapsedSubs
+                val subProfiles = state.profiles.filter { it.source == sub.id && matchesQuery(it) }
+                if (query.isNotEmpty() && subProfiles.isEmpty()) return@forEach
+                val isCollapsed = query.isEmpty() && sub.id in collapsedSubs
+                val isRefreshing = sub.id in refreshingSubs
                 item(key = "sub-head-${sub.id}") {
                     val chevronRot by animateFloatAsState(
                         targetValue = if (isCollapsed) -90f else 0f,
@@ -162,22 +198,23 @@ internal fun ServersScreen(
                         val usageInfo = remember(sub.usage) { parseSubscriptionUsage(sub.usage) }
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                horizontalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clickable {
                                             collapsedSubs = if (isCollapsed) collapsedSubs - sub.id else collapsedSubs + sub.id
-                                        },
+                                        }
+                                        .padding(vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
                                         Icons.Outlined.ArrowDropDown,
-                                        contentDescription = if (isCollapsed) "Развернуть" else "Свернуть",
+                                        contentDescription = if (isCollapsed) "Развернуть подписку" else "Свернуть подписку",
                                         modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = chevronRot },
                                         tint = p.secondary
                                     )
@@ -194,27 +231,42 @@ internal fun ServersScreen(
                                         collapsedSubs = collapsedSubs - sub.id
                                         scope.launch { subProfiles.forEach { launch { repository.pingProfile(it) } } }
                                     },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(40.dp)
                                 ) {
-                                    Icon(Icons.Outlined.Bolt, "Пинг группы", Modifier.size(15.dp), tint = p.muted)
+                                    Icon(Icons.Outlined.Bolt, "Пинговать серверы подписки", Modifier.size(16.dp), tint = p.muted)
                                 }
-                                IconButton(onClick = { renameSubTarget = sub }, modifier = Modifier.size(28.dp)) {
-                                    Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(14.dp), tint = p.muted)
+                                IconButton(onClick = { renameSubTarget = sub }, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Outlined.Edit, "Переименовать подписку", Modifier.size(15.dp), tint = p.muted)
                                 }
                                 IconButton(
+                                    enabled = !isRefreshing,
                                     onClick = {
+                                        if (sub.id in refreshingSubs) return@IconButton
+                                        refreshingSubs = refreshingSubs + sub.id
                                         scope.launch {
-                                            runCatching { repository.refreshSubscription(sub.id) }
-                                                .onSuccess { (n, c) -> onNotify("Подписка «$n» обновлена · серверов: $c") }
-                                                .onFailure { onNotify("Ошибка обновления: ${it.message}") }
+                                            try {
+                                                runCatching { repository.refreshSubscription(sub.id) }
+                                                    .onSuccess { (n, c) -> onNotify("Подписка «$n» обновлена · серверов: $c") }
+                                                    .onFailure { onNotify("Ошибка обновления: ${it.message}") }
+                                            } finally {
+                                                refreshingSubs = refreshingSubs - sub.id
+                                            }
                                         }
                                     },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(40.dp)
                                 ) {
-                                    Icon(Icons.Outlined.Refresh, "Обновить", Modifier.size(15.dp), tint = p.muted)
+                                    if (isRefreshing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(15.dp),
+                                            strokeWidth = 1.8.dp,
+                                            color = p.accent
+                                        )
+                                    } else {
+                                        Icon(Icons.Outlined.Refresh, "Обновить подписку", Modifier.size(16.dp), tint = p.muted)
+                                    }
                                 }
-                                IconButton(onClick = { repository.removeSubscription(sub.id) }, modifier = Modifier.size(28.dp)) {
-                                    Icon(Icons.Outlined.Close, "Удалить", Modifier.size(15.dp), tint = p.muted)
+                                IconButton(onClick = { deleteSubTarget = sub }, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Outlined.Close, "Удалить подписку", Modifier.size(16.dp), tint = p.muted)
                                 }
                             }
                             if (usageInfo != null) {
@@ -284,12 +336,22 @@ internal fun ServersScreen(
                             onClick = { onSelectProfile(prof) },
                             onPing = { scope.launch { repository.pingProfile(prof) } },
                             onRename = { renameProfileTarget = prof },
-                            onDelete = { repository.removeProfile(prof.id) }
+                            onDelete = { deleteProfileTarget = prof }
                         )
                     }
                 }
             }
 
+            if (query.isNotEmpty() && locals.isEmpty() && state.subscriptions.none { s -> state.profiles.any { it.source == s.id && matchesQuery(it) } }) {
+                item {
+                    Text(
+                        "Ничего не найдено по запросу «$search».",
+                        color = p.muted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 12.dp, start = 4.dp)
+                    )
+                }
+            }
             if (state.profiles.isEmpty() && state.subscriptions.isEmpty()) {
                 item {
                     Text(
@@ -356,6 +418,7 @@ internal fun ServersScreen(
         val clipboard = LocalClipboardManager.current
         var rawInput by remember { mutableStateOf("") }
         var subName by remember { mutableStateOf("") }
+        var isSubmitting by remember { mutableStateOf(false) }
         val trimmed = rawInput.trim()
         val lines = remember(trimmed) { trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() } }
         val looksLikeJson = trimmed.startsWith("{") || trimmed.startsWith("[")
@@ -372,18 +435,24 @@ internal fun ServersScreen(
         RpDialog(
             p = p,
             title = "Добавить серверы",
-            onDismiss = { showAddModal = false },
+            onDismiss = { if (!isSubmitting) showAddModal = false },
             confirmButton = {
-                PillBtn(p, "Добавить", primary = true) {
+                PillBtn(p, if (isSubmitting) "Загрузка…" else "Добавить", primary = true, enabled = !isSubmitting) {
+                    if (isSubmitting) return@PillBtn
                     if (trimmed.isEmpty()) {
                         onNotify("Вставьте ссылку подписки, конфиг или JSON")
                         return@PillBtn
                     }
                     if (looksLikeSub) {
+                        isSubmitting = true
                         scope.launch {
-                            runCatching { repository.addSubscription(subName, trimmed) }
-                                .onSuccess { (n, c) -> showAddModal = false; onNotify("Подписка «$n» добавлена · серверов: $c") }
-                                .onFailure { onNotify("Ошибка: ${it.message}") }
+                            try {
+                                runCatching { repository.addSubscription(subName, trimmed) }
+                                    .onSuccess { (n, c) -> showAddModal = false; onNotify("Подписка «$n» добавлена · серверов: $c") }
+                                    .onFailure { onNotify("Ошибка: ${it.message}") }
+                            } finally {
+                                isSubmitting = false
+                            }
                         }
                     } else {
                         runCatching { repository.addProfilesFromText(trimmed) }
@@ -514,6 +583,49 @@ internal fun ServersScreen(
             OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Название подписки") }, singleLine = true, colors = rpFieldColors(p), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
         }
     }
+
+    deleteProfileTarget?.let { prof ->
+        RpDialog(
+            p = p,
+            title = "Удалить сервер?",
+            onDismiss = { deleteProfileTarget = null },
+            confirmButton = {
+                PillBtn(p, "Удалить", primary = true) {
+                    repository.removeProfile(prof.id)
+                    deleteProfileTarget = null
+                    onNotify("Сервер «${prof.name}» удалён")
+                }
+            }
+        ) {
+            Text(
+                text = "Сервер «${prof.name}» будет удалён из списка.",
+                fontSize = 13.sp,
+                color = p.secondary
+            )
+        }
+    }
+
+    deleteSubTarget?.let { sub ->
+        val subCount = state.profiles.count { it.source == sub.id }
+        RpDialog(
+            p = p,
+            title = "Удалить подписку?",
+            onDismiss = { deleteSubTarget = null },
+            confirmButton = {
+                PillBtn(p, "Удалить", primary = true) {
+                    repository.removeSubscription(sub.id)
+                    deleteSubTarget = null
+                    onNotify("Подписка «${sub.name}» удалена")
+                }
+            }
+        ) {
+            Text(
+                text = "Подписка «${sub.name}» и все её серверы ($subCount) будут удалены.",
+                fontSize = 13.sp,
+                color = p.secondary
+            )
+        }
+    }
 }
 
 @Composable
@@ -553,7 +665,7 @@ private fun ServerRow(
     } else {
         "${profile.shortProto} · $rawAddr"
     }
-    val subtitleLine = if (profile.isInsecureTls) "$baseSubtitle · TLS off" else baseSubtitle
+    val subtitleLine = baseSubtitle
 
     Surface(
         shape = RoundedCornerShape(RiftRadius.Card),
@@ -566,9 +678,9 @@ private fun ServerRow(
         border = BorderStroke(1.dp, if (selected) p.accent.copy(alpha = 0.60f) else p.line)
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -592,7 +704,7 @@ private fun ServerRow(
                     softWrap = false
                 )
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 CipherRevealText(
                     text = cleanTitle,
                     fontWeight = FontWeight.Medium,
@@ -609,13 +721,30 @@ private fun ServerRow(
                     durationMs = 240L,
                     delayMs = cascadeDelayMs + 20L
                 )
+                if (profile.isInsecureTls) {
+                    Surface(
+                        shape = RoundedCornerShape(RiftRadius.Xs),
+                        color = p.warn.copy(alpha = if (p.isDark) 0.18f else 0.14f),
+                        border = BorderStroke(1.dp, p.warn.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "TLS off",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.warn,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
             }
             RiftPingBadge(ping = ping, p = p, onClick = onPing)
-            IconButton(onClick = onRename, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(16.dp), tint = p.muted)
+            IconButton(onClick = onRename, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Outlined.Edit, "Переименовать сервер", Modifier.size(16.dp), tint = p.muted)
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Outlined.Close, "Удалить", Modifier.size(16.dp), tint = p.muted)
+            IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Outlined.Close, "Удалить сервер", Modifier.size(16.dp), tint = p.muted)
             }
         }
     }

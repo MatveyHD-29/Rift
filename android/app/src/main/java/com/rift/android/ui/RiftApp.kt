@@ -57,6 +57,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,6 +105,8 @@ fun RiftApp(
     var revealEpoch by remember { mutableIntStateOf(0) }
     var openAddServerTrigger by remember { mutableIntStateOf(0) }
     var openAddRuleGroupTrigger by remember { mutableIntStateOf(0) }
+    var pendingReconnect by rememberSaveable { mutableStateOf(false) }
+    var pendingBackupImport by remember { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(tab, routingSubTab, logsSubTab) { revealEpoch++ }
     val p = rpPalette(state.theme == "dark")
 
@@ -117,9 +124,9 @@ fun RiftApp(
             val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                 ?: error("Не удалось прочитать файл")
             val name = uri.lastPathSegment?.substringAfterLast('/') ?: "imported"
-            repository.importFullContent(name, content)
-        }.onSuccess { msg ->
-            scope.launch { snackbar.showSnackbar(msg) }
+            name to content
+        }.onSuccess { pair ->
+            pendingBackupImport = pair
         }.onFailure { err ->
             scope.launch { snackbar.showSnackbar("Ошибка импорта: ${err.message}") }
         }
@@ -163,6 +170,7 @@ fun RiftApp(
 
     LaunchedEffect(runtime.connected) {
         if (!runtime.connected) {
+            pendingReconnect = false
             repository.ensureHomeGeo()
         }
     }
@@ -295,6 +303,7 @@ fun RiftApp(
                                 onSubTabChange = { routingSubTab = it },
                                 addGroupTrigger = openAddRuleGroupTrigger,
                                 repository = repository,
+                                onConfigChangedWhileConnected = { if (runtime.connected) pendingReconnect = true },
                                 onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                             )
                             3 -> LogsScreen(
@@ -304,6 +313,7 @@ fun RiftApp(
                                 subTab = logsSubTab,
                                 onSubTabChange = { logsSubTab = it },
                                 repository = repository,
+                                onConfigChangedWhileConnected = { if (runtime.connected) pendingReconnect = true },
                                 onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                             )
                             else -> SettingsScreen(
@@ -312,9 +322,10 @@ fun RiftApp(
                                 availableUpdate = availableUpdate,
                                 onUpdateInfo = { availableUpdate = it },
                                 repository = repository,
-                                onImportFull = { importFileLauncher.launch(arrayOf("*/*")) },
+                                onImportFull = { importFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                                 onExportFull = { exportFileLauncher.launch("rift-backup.json") },
                                 onChangeLauncherIcon = onChangeLauncherIcon,
+                                onConfigChangedWhileConnected = { if (runtime.connected) pendingReconnect = true },
                                 onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                             )
                         }
@@ -371,6 +382,12 @@ fun RiftApp(
                                         runtime.connected -> p.ok
                                         else -> p.ink
                                     }
+                                    val powerLabel = when {
+                                        runtime.connecting -> "Подключение к VPN"
+                                        runtime.connected -> "Отключить VPN"
+                                        canConnect -> "Подключить VPN"
+                                        else -> "Добавить сервер"
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .size(42.dp)
@@ -378,6 +395,10 @@ fun RiftApp(
                                             .clip(CircleShape)
                                             .background(if (runtime.connected) p.elevated else Color.Transparent)
                                             .border(1.8.dp, powerRing, CircleShape)
+                                            .semantics {
+                                                contentDescription = powerLabel
+                                                role = Role.Button
+                                            }
                                             .clickable(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = null,
@@ -398,7 +419,7 @@ fun RiftApp(
                                             .background(p.lineStrong)
                                     )
 
-                                    wideNavItems.forEach { (_, _, idx) ->
+                                    wideNavItems.forEach { (_, navTitle, idx) ->
                                         val active = tab == idx
                                         val tint by animateColorAsState(if (active) p.navActiveInk else p.secondary, tween(if (reducedRoot) 0 else 150), label = "wide_tint_$idx")
                                         val bg by animateColorAsState(if (active) p.navActiveBg else Color.Transparent, tween(if (reducedRoot) 0 else 150), label = "wide_bg_$idx")
@@ -409,6 +430,11 @@ fun RiftApp(
                                                 .clip(CircleShape)
                                                 .background(bg)
                                                 .border(1.dp, borderC, CircleShape)
+                                                .semantics {
+                                                    contentDescription = navTitle
+                                                    role = Role.Tab
+                                                    selected = active
+                                                }
                                                 .clickable(
                                                     interactionSource = remember { MutableInteractionSource() },
                                                     indication = null,
@@ -439,7 +465,12 @@ fun RiftApp(
                             color = p.card,
                             border = BorderStroke(1.dp, p.lineStrong),
                             shadowElevation = 6.dp,
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription = if (p.isDark) "Светлая тема" else "Тёмная тема"
+                                    role = Role.Button
+                                }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 RiftSunIcon(tint = p.secondary, size = 19.dp)
@@ -483,6 +514,16 @@ fun RiftApp(
                                     )
                                 }
                             }
+                        }
+                        AnimatedVisibility(visible = pendingReconnect && runtime.connected) {
+                            ReconnectBanner(
+                                p = p,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                                onReconnect = {
+                                    pendingReconnect = false
+                                    onRequestConnect()
+                                }
+                            )
                         }
                         pageContent(Modifier.weight(1f).fillMaxWidth())
                     }
@@ -529,6 +570,17 @@ fun RiftApp(
                     }
                 }
 
+                AnimatedVisibility(visible = pendingReconnect && runtime.connected) {
+                    ReconnectBanner(
+                        p = p,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        onReconnect = {
+                            pendingReconnect = false
+                            onRequestConnect()
+                        }
+                    )
+                }
+
                 pageContent(Modifier.weight(1f).fillMaxWidth())
 
                 // Floating Capsule Bottom Navigation Bar (icon-only, matching Windows)
@@ -554,7 +606,7 @@ fun RiftApp(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            phoneNavItems.forEach { (_, _, idx) ->
+                            phoneNavItems.forEach { (_, navTitle, idx) ->
                                 val active = tab == idx || (idx == 2 && tab == 5)
                                 val tint by animateColorAsState(
                                     targetValue = if (active) p.navActiveInk else p.muted,
@@ -578,6 +630,11 @@ fun RiftApp(
                                         .clip(RoundedCornerShape(RiftRadius.Pill))
                                         .background(bg)
                                         .border(1.dp, borderColor, RoundedCornerShape(RiftRadius.Pill))
+                                        .semantics {
+                                            contentDescription = navTitle
+                                            role = Role.Tab
+                                            selected = active
+                                        }
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
@@ -598,6 +655,34 @@ fun RiftApp(
                 }
             }
             }
+            }
+
+            pendingBackupImport?.let { (fileName, fileContent) ->
+                RpDialog(
+                    p = p,
+                    title = "Импортировать резервную копию?",
+                    onDismiss = { pendingBackupImport = null },
+                    confirmButton = {
+                        PillBtn(p, "Импортировать", primary = true) {
+                            pendingBackupImport = null
+                            runCatching { repository.importFullContent(fileName, fileContent) }
+                                .onSuccess { msg ->
+                                    if (runtime.connected) pendingReconnect = true
+                                    scope.launch { snackbar.showSnackbar(msg) }
+                                }
+                                .onFailure { err ->
+                                    scope.launch { snackbar.showSnackbar("Ошибка импорта: ${err.message}") }
+                                }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = "Файл «$fileName» заменит текущие серверы, подписки и правила маршрутизации. Продолжить?",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = p.secondary
+                    )
+                }
             }
 
             // Flat matte top-center toast
@@ -640,6 +725,37 @@ fun RiftApp(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReconnectBanner(
+    p: RpPalette,
+    modifier: Modifier = Modifier,
+    onReconnect: () -> Unit
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(RiftRadius.Card),
+        color = p.warn.copy(alpha = if (p.isDark) 0.14f else 0.10f),
+        border = BorderStroke(1.dp, p.warn.copy(alpha = 0.42f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Настройки изменены — переподключите VPN",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = p.ink,
+                modifier = Modifier.weight(1f)
+            )
+            PillBtn(p = p, text = "Переподключить", primary = true, onClick = onReconnect)
         }
     }
 }

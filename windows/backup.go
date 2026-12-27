@@ -50,7 +50,7 @@ func profileKey(p profile) string {
 
 func (app *application) exportBackupJSON() ([]byte, error) {
 	app.mu.Lock()
-	s := app.state
+	s := cloneState(app.state)
 	app.mu.Unlock()
 	ensureRouting(&s.Routing)
 	textAnim := !s.TextAnimationOff
@@ -60,12 +60,13 @@ func (app *application) exportBackupJSON() ([]byte, error) {
 		ActiveProfileID:   s.ActiveProfile,
 		FallbackProfileID: s.FallbackProfile,
 		Profiles:          s.Profiles,
-		Subscriptions:   s.Subscriptions,
-		Routing:         s.Routing,
+		Subscriptions:     s.Subscriptions,
+		Routing:           s.Routing,
 		Settings: backupSettingsV2{
 			Mode:            s.Mode,
 			Theme:           s.Theme,
 			AppIcon:         s.AppIcon,
+			SpeedUnit:       s.SpeedUnit,
 			TextAnimation:   &textAnim,
 			SecureDNS:       s.SecureDNS,
 			UTLSFingerprint: s.UTLSFingerprint,
@@ -157,7 +158,12 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 			if len(p.Outbound) == 0 {
 				continue
 			}
-			if p.ID == "" {
+			cleanOb, ok := sanitizeSingBoxOutbound(p.Outbound)
+			if !ok {
+				continue
+			}
+			p.Outbound = cleanOb
+			if p.ID == "" || strings.ContainsAny(p.ID, `/\..`) {
 				p.ID = randomID()[:16]
 			}
 			if p.OriginalName == "" {
@@ -314,9 +320,17 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 	}
 	if hasKey("theme") && (theme == "dark" || theme == "light") {
 		app.state.Theme = theme
-		if activeNativeUI != nil {
-			activeNativeUI.setTheme(theme == "dark")
+		if ui := getActiveNativeUI(); ui != nil {
+			ui.setTheme(theme == "dark")
 		}
+	}
+
+	speedUnit := settingsV2.SpeedUnit
+	if _, ok := settingsMap["speedUnit"]; !ok {
+		speedUnit = winState.SpeedUnit
+	}
+	if hasKey("speedUnit") && (speedUnit == "bits" || speedUnit == "bytes") {
+		app.state.SpeedUnit = speedUnit
 	}
 
 	if _, ok := windowsMap["autoStart"]; ok {
@@ -340,8 +354,8 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 	}
 	if hasKey("appIcon") && (appIcon == "dark" || appIcon == "light") {
 		app.state.AppIcon = appIcon
-		if activeNativeUI != nil {
-			activeNativeUI.setAppIcon(appIcon)
+		if ui := getActiveNativeUI(); ui != nil {
+			ui.setAppIcon(appIcon)
 		}
 	}
 

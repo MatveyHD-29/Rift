@@ -157,7 +157,7 @@ func buildAutoStartTaskXML(exePath, workDir, userID string) []byte {
   <Principals>
     <Principal id="Author">%s
       <LogonType>InteractiveToken</LogonType>
-      <RunLevel>HighestAvailable</RunLevel>
+      <RunLevel>LeastPrivilege</RunLevel>
     </Principal>
   </Principals>
   <Settings>
@@ -203,17 +203,17 @@ func setAutoStart(enabled bool) error {
 			return nil
 		}
 		if hasScheduledTaskByName(autoStartTaskName) {
-			if isAdmin() {
-				delCmd := exec.Command("schtasks.exe", "/Delete", "/TN", autoStartTaskName, "/F")
-				prepareCore(delCmd)
-				if out, err := delCmd.CombinedOutput(); err != nil {
+			delCmd := exec.Command("schtasks.exe", "/Delete", "/TN", autoStartTaskName, "/F")
+			prepareCore(delCmd)
+			if out, err := delCmd.CombinedOutput(); err != nil {
+				if isAdmin() {
 					log.Printf("autostart: failed to delete scheduled task %s: %v (%s)", autoStartTaskName, err, strings.TrimSpace(string(out)))
 					return fmt.Errorf("не удалось удалить задачу автозапуска: %w", err)
 				}
-			} else {
-				exitCode, err := runElevated("schtasks.exe", fmt.Sprintf(`/Delete /TN "%s" /F`, autoStartTaskName), "", 0, true)
-				if err != nil {
-					log.Printf("autostart: elevated delete rejected/failed: %v", err)
+				// Legacy HighestAvailable tasks require elevation to delete.
+				exitCode, elevErr := runElevated("schtasks.exe", fmt.Sprintf(`/Delete /TN "%s" /F`, autoStartTaskName), "", 0, true)
+				if elevErr != nil {
+					log.Printf("autostart: elevated delete rejected/failed: %v", elevErr)
 					return fmt.Errorf("для отключения автозапуска требуются права администратора (подтвердите запрос UAC)")
 				}
 				if exitCode != 0 && hasScheduledTaskByName(autoStartTaskName) {
@@ -236,13 +236,22 @@ func setAutoStart(enabled bool) error {
 	}
 	workDir := filepath.Dir(exe)
 
-	xmlFile, err := os.CreateTemp("", "rift-autostart-*.xml")
+	// Write task XML inside a private 0700 app-data directory instead of shared %TEMP% to avoid TOCTOU.
+	xmlDir := ""
+	if cfgDir, cfgErr := os.UserConfigDir(); cfgErr == nil && cfgDir != "" {
+		cand := filepath.Join(cfgDir, "Rift")
+		if os.MkdirAll(cand, 0700) == nil {
+			xmlDir = cand
+		}
+	}
+	xmlFile, err := os.CreateTemp(xmlDir, "rift-autostart-*.xml")
 	if err != nil {
 		log.Printf("autostart: failed to create temp XML: %v", err)
 		return fmt.Errorf("не удалось подготовить задачу автозапуска: %w", err)
 	}
 	xmlPath := xmlFile.Name()
 	defer os.Remove(xmlPath)
+	_ = xmlFile.Chmod(0600)
 	if _, err := xmlFile.Write(buildAutoStartTaskXML(exe, workDir, currentWindowsUserID())); err != nil {
 		_ = xmlFile.Close()
 		log.Printf("autostart: failed to write temp XML: %v", err)
@@ -253,28 +262,16 @@ func setAutoStart(enabled bool) error {
 		return fmt.Errorf("не удалось сохранить задачу автозапуска: %w", err)
 	}
 
-	if isAdmin() {
-		createCmd := exec.Command("schtasks.exe", "/Create", "/F", "/TN", autoStartTaskName, "/XML", xmlPath)
-		prepareCore(createCmd)
-		if out, err := createCmd.CombinedOutput(); err != nil {
-			log.Printf("autostart: schtasks create failed: %v (%s); falling back to HKCU Run", err, strings.TrimSpace(string(out)))
-			if rkErr := setRunKey(exe); rkErr != nil {
-				return fmt.Errorf("не удалось включить автозапуск: %w", rkErr)
-			}
-			setAutoStartCache(true)
-			return nil
+	// LeastPrivilege tasks can be created without UAC; fall back to HKCU Run if Task Scheduler refuses.
+	createCmd := exec.Command("schtasks.exe", "/Create", "/F", "/TN", autoStartTaskName, "/XML", xmlPath)
+	prepareCore(createCmd)
+	if out, err := createCmd.CombinedOutput(); err != nil {
+		log.Printf("autostart: schtasks create failed: %v (%s); falling back to HKCU Run", err, strings.TrimSpace(string(out)))
+		if rkErr := setRunKey(exe); rkErr != nil {
+			return fmt.Errorf("не удалось включить автозапуск: %w", rkErr)
 		}
-	} else {
-		args := fmt.Sprintf(`/Create /F /TN "%s" /XML "%s"`, autoStartTaskName, xmlPath)
-		exitCode, err := runElevated("schtasks.exe", args, workDir, 0, true)
-		if err != nil || exitCode != 0 || !hasScheduledTaskByName(autoStartTaskName) {
-			log.Printf("autostart: elevated schtasks unavailable (err=%v code=%d); using HKCU Run fallback", err, exitCode)
-			if rkErr := setRunKey(exe); rkErr != nil {
-				return fmt.Errorf("не удалось включить автозапуск: %w", rkErr)
-			}
-			setAutoStartCache(true)
-			return nil
-		}
+		setAutoStartCache(true)
+		return nil
 	}
 
 	if !hasScheduledTaskByName(autoStartTaskName) {

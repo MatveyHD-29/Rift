@@ -698,8 +698,18 @@ function renderRightSidebar(targetEl) {
   const activeNodeTag = "node-" + (model.settings?.activeProfile || "");
   const targetGroup = null;
 
+  const controlsBar = document.querySelector(".servers-page-controls");
+  if (controlsBar) controlsBar.hidden = profiles.length === 0;
+
   if (!filtered.length && !(subs.length && !q && rightFilter === "all")) {
-    listEl.replaceChildren(element("p", profiles.length ? "Ничего не найдено" : "Нажмите «+ Сервер» выше", "muted"));
+    if (profiles.length) {
+      listEl.replaceChildren(element("p", "Ничего не найдено", "muted"));
+    } else {
+      const emptyBox = children(element("div", undefined, "panel"),
+        element("p", "Серверов пока нет. Нажмите «+» выше или добавьте сервер прямо сейчас.", "muted"),
+        button("Добавить сервер", () => addProfile(), "primary"));
+      listEl.replaceChildren(emptyBox);
+    }
     return;
   }
 
@@ -715,7 +725,8 @@ function renderRightSidebar(targetEl) {
       : `${p.outbound?.server || ""}:${p.outbound?.server_port || ""}`;
     const delayLabel = delays.get(p.id) || "пинг";
     const isPinging = pingAnims.has(p.id) && pingAnims.get(p.id).timer;
-    const pingBadge = element("span", isPinging ? "…" : delayLabel, "server-ping" + (isPinging ? " pinging" : ""));
+    const pingBadge = element("button", isPinging ? "…" : delayLabel, "server-ping" + (isPinging ? " pinging" : ""));
+    pingBadge.type = "button";
     pingBadge.dataset.pingId = p.id;
     if (!isPinging) applyPingTone(pingBadge, delayLabel);
     pingBadge.title = "Проверить задержку через сервер";
@@ -724,14 +735,18 @@ function renderRightSidebar(targetEl) {
       await pingProfile(p, pingBadge);
       if (p.id === model.settings?.activeProfile) syncShell();
     });
-    const editBtn = children(element("span", undefined, "server-mini-btn"), srvLineIcon("edit"));
+    const editBtn = children(element("button", undefined, "server-mini-btn"), srvLineIcon("edit"));
+    editBtn.type = "button";
+    editBtn.setAttribute("aria-label", p.source ? "Переименовать сервер" : "Редактировать сервер");
     editBtn.title = p.source ? "Переименовать сервер" : "Редактировать сервер";
     editBtn.addEventListener("click", e => {
       e.stopPropagation();
       if (p.source) renameServerDialog(p);
       else openServerEditor(p.id, false);
     });
-    const delBtn = children(element("span", undefined, "server-mini-btn del"), srvLineIcon("close"));
+    const delBtn = children(element("button", undefined, "server-mini-btn del"), srvLineIcon("close"));
+    delBtn.type = "button";
+    delBtn.setAttribute("aria-label", "Удалить сервер");
     delBtn.title = "Удалить сервер";
     delBtn.addEventListener("click", e => {
       e.stopPropagation();
@@ -749,17 +764,17 @@ function renderRightSidebar(targetEl) {
     const metaNode = children(element("span", undefined, "server-type sub-meta"), ...metaChildren);
     const flagEl = element("span", code || "—", "server-flag");
     const item = children(
-      element("button", undefined, "server-item" + (isSel ? " selected" : "") + (fromSub ? " from-sub" : "")),
+      element("div", undefined, "server-item" + (isSel ? " selected" : "") + (fromSub ? " from-sub" : "")),
       flagEl,
       children(element("span", undefined, "server-info"),
         element("span", p.name, "server-city"),
         metaNode),
       children(element("span", undefined, "server-acts"), pingBadge, editBtn, delBtn)
     );
-    item.type = "button";
+    item.tabIndex = 0;
     item.setAttribute("role", "option");
     item.setAttribute("aria-selected", String(isSel));
-    item.addEventListener("click", () => {
+    const selectServer = () => {
       if (targetGroup) {
         if (!current.running) {
           notify("Подключите Rift, чтобы переключить сервер в группе", true);
@@ -768,6 +783,13 @@ function renderRightSidebar(targetEl) {
         run({action: "select-group-member", id: targetGroup.tag, value: nodeTag}, `Группа «${targetGroup.name}» → ${p.name}`);
       } else {
         run({action: "profile", id: p.id}, `Активный сервер: ${p.name}`);
+      }
+    };
+    item.addEventListener("click", selectServer);
+    item.addEventListener("keydown", e => {
+      if (e.target === item && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        selectServer();
       }
     });
     return item;
@@ -956,6 +978,7 @@ function servers() {
 
   rightFilter = "all";
   const controlsBar = children(element("div", undefined, "servers-page-controls"), searchBox);
+  controlsBar.hidden = (model.settings?.profiles || []).length === 0;
 
   const listEl = element("div", undefined, "server-list");
   listEl.id = "server-list";

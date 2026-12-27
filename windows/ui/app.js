@@ -485,11 +485,15 @@ async function pollRuntime() {
     else if (page === "home") {
       const tel = $("home-telemetry");
       if (tel) {
+        const downBps = next.running ? Number(next.downBps || 0) : 0;
+        const upBps = next.running ? Number(next.upBps || 0) : 0;
+        const downTotal = Number(next.downTotal ?? next.connections?.downloadTotal ?? 0);
+        const upTotal = Number(next.upTotal ?? next.connections?.uploadTotal ?? 0);
         const vals = tel.querySelectorAll(".metric-value");
         const subs = tel.querySelectorAll(".metric-sub");
-        if (vals[0]) vals[0].textContent = formatSpeed(next.running ? downBps : 0);
+        if (vals[0]) vals[0].textContent = formatSpeed(downBps);
         if (subs[0]) subs[0].textContent = next.running ? `${bytes(downTotal)} за сессию` : "Нет активной сессии";
-        if (vals[1]) vals[1].textContent = formatSpeed(next.running ? upBps : 0);
+        if (vals[1]) vals[1].textContent = formatSpeed(upBps);
         if (subs[1]) subs[1].textContent = next.running ? `${bytes(upTotal)} за сессию` : "Нет активной сессии";
       }
     }
