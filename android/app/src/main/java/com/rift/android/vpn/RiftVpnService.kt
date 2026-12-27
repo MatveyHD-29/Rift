@@ -65,6 +65,29 @@ class RiftVpnService : VpnService() {
         @Volatile var activeProxyPass: String = ""
             private set
 
+        fun resolveSystemDirectDns(context: Context): String {
+            runCatching {
+                val cm = context.getSystemService(ConnectivityManager::class.java) ?: return@runCatching
+                val nets = buildList {
+                    cm.activeNetwork?.let { add(it) }
+                    @Suppress("DEPRECATION")
+                    addAll(cm.allNetworks)
+                }.distinct()
+                for (net in nets) {
+                    val caps = cm.getNetworkCapabilities(net) ?: continue
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                    if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                    val lp = cm.getLinkProperties(net) ?: continue
+                    val v4 = lp.dnsServers
+                        .filterIsInstance<java.net.Inet4Address>()
+                        .mapNotNull { it.hostAddress }
+                        .firstOrNull { !it.startsWith("127.") && !it.startsWith("10.10.10.") }
+                    if (!v4.isNullOrBlank()) return v4
+                }
+            }
+            return "77.88.8.8"
+        }
+
         fun toggleOrRequestPermission(context: Context, onNeedPermission: (Intent) -> Unit) {
             val rt = runtime.value
             if (rt.connected || rt.connecting) {
@@ -288,7 +311,7 @@ class RiftVpnService : VpnService() {
                 val apiSecret = UUID.randomUUID().toString().replace("-", "")
                 val proxyUser = "rift-" + UUID.randomUUID().toString().replace("-", "").take(12)
                 val proxyPass = UUID.randomUUID().toString().replace("-", "")
-                clashApi.configure(apiPort, proxyPort, apiSecret)
+                clashApi.configure(apiPort, proxyPort, apiSecret, proxyUser, proxyPass)
 
                 val cacheDbFile = File(filesDir, "cache.db")
                 val cacheDb = cacheDbFile.absolutePath
@@ -300,10 +323,12 @@ class RiftVpnService : VpnService() {
                         }
                     }
                 }
+                val directDnsIp = resolveSystemDirectDns(applicationContext)
                 val compileWarnings = mutableListOf<String>()
                 val (configJson, compiledLabels) = SingBoxCompiler.compileSingBoxConfig(
                     state, proxyPort, apiPort, apiSecret, cacheDb,
-                    useLocalDirectFallback = true,
+                    useLocalDirectFallback = false,
+                    directDnsServer = directDnsIp,
                     naiveLocalPorts = naiveLocalPorts,
                     warningsOut = compileWarnings,
                     proxyUser = proxyUser,
@@ -438,8 +463,8 @@ class RiftVpnService : VpnService() {
                     socks5:
                       port: $proxyPort
                       address: 127.0.0.1
-                      username: '$proxyUser'
-                      password: '$proxyPass'
+                      username: $proxyUser
+                      password: $proxyPass
                       udp: 'udp'
                     misc:
                       task-stack-size: 81920

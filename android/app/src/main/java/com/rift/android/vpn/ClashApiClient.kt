@@ -18,11 +18,15 @@ internal class ClashApiClient {
     @Volatile var apiPort: Int = 0
     @Volatile var mixedPort: Int = 0
     @Volatile var apiSecret: String = ""
+    @Volatile var proxyUser: String = ""
+    @Volatile var proxyPass: String = ""
 
-    fun configure(apiPort: Int, mixedPort: Int, apiSecret: String) {
+    fun configure(apiPort: Int, mixedPort: Int, apiSecret: String, proxyUser: String = "", proxyPass: String = "") {
         this.apiPort = apiPort
         this.mixedPort = mixedPort
         this.apiSecret = apiSecret
+        this.proxyUser = proxyUser
+        this.proxyPass = proxyPass
     }
 
     fun get(path: String, readTimeoutMs: Int = 3000): String? = runCatching {
@@ -89,7 +93,15 @@ internal class ClashApiClient {
                 val out = sock.getOutputStream()
                 val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.US_ASCII))
 
-                val warmReq = "GET $url HTTP/1.1\r\nHost: $host\r\nConnection: keep-alive\r\n\r\n"
+                val authHeader = if (proxyUser.isNotEmpty() && proxyPass.isNotEmpty()) {
+                    val b64 = android.util.Base64.encodeToString(
+                        "$proxyUser:$proxyPass".toByteArray(Charsets.UTF_8),
+                        android.util.Base64.NO_WRAP
+                    )
+                    "Proxy-Authorization: Basic $b64\r\n"
+                } else ""
+
+                val warmReq = "GET $url HTTP/1.1\r\nHost: $host\r\n${authHeader}Connection: keep-alive\r\n\r\n"
                 out.write(warmReq.toByteArray(Charsets.US_ASCII))
                 out.flush()
                 val warmStatus = reader.readLine() ?: return@runCatching 0
@@ -99,7 +111,7 @@ internal class ClashApiClient {
                     if (line.isEmpty()) break
                 }
 
-                val timedReq = "GET $url HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n"
+                val timedReq = "GET $url HTTP/1.1\r\nHost: $host\r\n${authHeader}Connection: close\r\n\r\n"
                 val start = SystemClock.elapsedRealtime()
                 out.write(timedReq.toByteArray(Charsets.US_ASCII))
                 out.flush()

@@ -339,7 +339,8 @@ object SingBoxCompiler {
         apiPort: Int,
         apiSecret: String,
         cacheDbPath: String,
-        useLocalDirectFallback: Boolean = true,
+        useLocalDirectFallback: Boolean = false,
+        directDnsServer: String = "",
         naiveLocalPorts: Map<String, Int> = emptyMap(),
         warningsOut: MutableList<String>? = null,
         proxyUser: String = "",
@@ -471,7 +472,7 @@ object SingBoxCompiler {
         val useRemoteDns = activeNodeTag.isNotEmpty()
         val effectiveSecureDns = if (activeIsHttp && state.secureDns == "udp") "cloudflare-doh" else state.secureDns
         val dnsServers = JSONArray()
-            .put(buildDirectDnsServer(useLocalDirectFallback, "dns-direct"))
+            .put(buildDirectDnsServer(useLocalDirectFallback, directDnsServer, "dns-direct"))
         if (useRemoteDns) {
             dnsServers.put(buildRemoteDnsServer(effectiveSecureDns, "dns-remote"))
             if (effectiveSecureDns.isBlank() || effectiveSecureDns == "auto") {
@@ -640,12 +641,14 @@ object SingBoxCompiler {
         return root.toString(2) to routeLabels
     }
 
-    private fun buildDirectDnsServer(useLocalFallback: Boolean, tag: String): JSONObject =
-        if (useLocalFallback) {
-            JSONObject().put("type", "local").put("tag", tag)
-        } else {
-            JSONObject().put("type", "udp").put("tag", tag).put("server", "77.88.8.8").put("server_port", 53)
+    private fun buildDirectDnsServer(useLocalFallback: Boolean, directDnsServer: String, tag: String): JSONObject {
+        val cleanIp = directDnsServer.trim()
+        return when {
+            cleanIp.isNotEmpty() -> JSONObject().put("type", "udp").put("tag", tag).put("server", cleanIp).put("server_port", 53)
+            useLocalFallback -> JSONObject().put("type", "local").put("tag", tag)
+            else -> JSONObject().put("type", "udp").put("tag", tag).put("server", "77.88.8.8").put("server_port", 53)
         }
+    }
 
     private fun buildRemoteDnsServer(preset: String, tag: String): JSONObject = when (preset) {
         "google-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "8.8.8.8").put("server_port", 443).put("path", "/dns-query").put("detour", "proxy")

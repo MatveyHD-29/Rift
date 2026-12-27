@@ -307,7 +307,8 @@ class AppRepository(private val context: Context) {
             val (configJson, _) = SingBoxCompiler.compileSingBoxConfig(
                 probeState, proxyPort, apiPort, apiSecret,
                 cacheDbPath = "",
-                useLocalDirectFallback = true,
+                useLocalDirectFallback = false,
+                directDnsServer = RiftVpnService.resolveSystemDirectDns(context),
                 naiveLocalPorts = naiveLocalPorts
             )
             val cfgFile = File(context.filesDir, "sing-box-probe.json")
@@ -363,9 +364,20 @@ class AppRepository(private val context: Context) {
                         "$shown мс"
                     } else "недоступен"
                 } else {
-                    // Disconnected probe uses lightweight TCP RTT without spawning libsingbox.so/libnaive.so (CAN-64)
-                    val rtt = measureServerRtt(profile)
-                    if (rtt > 0) "$rtt мс" else "недоступен"
+                    // Disconnected probe uses lightweight TCP RTT for TCP protocols,
+                    // and sing-box URL-test for UDP-only protocols (Hysteria2, WireGuard, TUIC).
+                    val proto = profile.type.lowercase()
+                    if (proto == "hysteria2" || proto == "hysteria" || proto == "wireguard" || proto == "tuic") {
+                        val ms = ensureProbeClash()?.measureProxyDelay("node-${profile.id}") ?: 0
+                        if (ms > 0) {
+                            val rtt = measureServerRtt(profile)
+                            val shown = if (rtt in 1 until ms) rtt else ms
+                            "$shown мс"
+                        } else "недоступен"
+                    } else {
+                        val rtt = measureServerRtt(profile)
+                        if (rtt > 0) "$rtt мс" else "недоступен"
+                    }
                 }
             }.getOrDefault("недоступен")
             _pings.value = _pings.value + (profile.id to result)
@@ -378,7 +390,9 @@ class AppRepository(private val context: Context) {
         val port = profile.serverPort
         if (host.isEmpty() || port <= 0) return 0
         val proto = profile.type.lowercase()
-        if (proto == "hysteria2" || proto == "hysteria" || proto == "wireguard" || proto == "tuic") return 0
+        if (proto == "hysteria2" || proto == "hysteria" || proto == "wireguard" || proto == "tuic") {
+            return measureIcmpRtt(host)
+        }
         var best = 0
         repeat(2) {
             val ms = runCatching {
@@ -391,6 +405,23 @@ class AppRepository(private val context: Context) {
             if (ms > 0 && (best == 0 || ms < best)) best = ms
         }
         return best
+    }
+
+    private fun measureIcmpRtt(host: String): Int {
+        val clean = host.trim().trim('[', ']')
+        if (clean.isEmpty() || clean.startsWith("-") || !Regex("^[a-zA-Z0-9._:-]{1,253}$").matches(clean)) return 0
+        return runCatching {
+            val proc = ProcessBuilder("/system/bin/ping", "-c", "1", "-W", "2", clean)
+                .redirectErrorStream(true)
+                .start()
+            val out = proc.inputStream.bufferedReader().use { it.readText() }
+            if (!proc.waitFor(2500, TimeUnit.MILLISECONDS)) {
+                proc.destroyForcibly()
+                return@runCatching 0
+            }
+            val m = Regex("time=([0-9]+(?:\\.[0-9]+)?)\\s*ms", RegexOption.IGNORE_CASE).find(out)
+            m?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { Math.round(it).toInt().coerceAtLeast(1) } ?: 0
+        }.getOrDefault(0)
     }
 
     fun exportBackupJson(): String = BackupCodec.exportBackupJson(_state.value)
