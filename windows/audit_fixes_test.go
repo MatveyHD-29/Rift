@@ -216,8 +216,8 @@ func TestAuditFixes_APIUpdaterResilienceAndConcurrency(t *testing.T) {
 	bomJSON := append([]byte{0xEF, 0xBB, 0xBF}, []byte(`{"mode":"proxy","capture":"local"}`)...)
 	_ = os.WriteFile(filepath.Join(dir, "state.json"), bomJSON, 0600)
 	app := &application{dir: dir}
-	if err := app.load(); err != nil || app.state.Mode != "proxy" || !app.state.StrictRoute {
-		t.Fatalf("expected clean load with UTF-8 BOM + StrictRoute default true, err=%v state=%+v", err, app.state)
+	if err := app.load(); err != nil || app.state.Mode != "proxy" {
+		t.Fatalf("expected clean load with UTF-8 BOM, err=%v state=%+v", err, app.state)
 	}
 	_ = os.WriteFile(filepath.Join(dir, "state.json"), []byte(`{corrupt json`), 0600)
 	if err := app.load(); err != nil || app.state.Mode != "rules" {

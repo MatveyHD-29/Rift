@@ -135,7 +135,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		"outbound": "direct",
 		"rules": []object{
 			{"ip_is_private": true},
-			{"ip_cidr": []string{"198.18.0.0/15", "2001:2::/48"}, "invert": true},
+			{"ip_cidr": []string{"198.18.0.0/15", "fdcb:672e:9ad1::/126"}, "invert": true},
 		},
 	})
 	if dnsStrategy == "ipv4_only" {
@@ -308,6 +308,11 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		for _, cidr := range []string{"127.0.0.0/8", "169.254.0.0/16", "::1/128", "fe80::/10"} {
 			addExclude(cidr)
 		}
+		if !s.StrictRoute {
+			for _, cidr := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"} {
+				addExclude(cidr)
+			}
+		}
 		usedServerTags := map[string]bool{}
 		if selected != "" {
 			usedServerTags[selected] = true
@@ -353,9 +358,9 @@ func compile(s state, port, apiPort int, secret string) compiled {
 				}
 			}
 		}
-		// Always bind IPv6 on TUN so native IPv6 is captured and cleanly dropped by ip_version: 6 -> reject in ipv4_only mode.
-		// Use RFC 2544 (198.18.0.0/15) & RFC 5180 (2001:2::/48) addresses so TUN never overlaps RFC 1918 / ULA LAN subnets.
-		tunAddr := []string{"198.19.0.1/30", "2001:2::1/126"}
+		// Always bind ULA IPv6 (fc00::/7, RFC 6724 precedence 3 < IPv4 35) so Windows prefers IPv4
+		// while still capturing native IPv6; use RFC 2544 IPv4 (198.19.0.1/30) so it never overlaps RFC 1918 LANs.
+		tunAddr := []string{"198.19.0.1/30", "fdcb:672e:9ad1::1/126"}
 		tun := object{
 			"type":                  "tun",
 			"tag":                   "tun-in",

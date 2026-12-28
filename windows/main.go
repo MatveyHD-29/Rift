@@ -365,7 +365,7 @@ func transformStateSecrets(s *state, fn func(string) string) {
 }
 
 func (app *application) load() error {
-	app.state = state{Mode: "rules", Capture: "system", StrictRoute: true, Routing: defaultRoutingState()}
+	app.state = state{Mode: "rules", Capture: "system", Routing: defaultRoutingState()}
 	statePath := filepath.Join(app.dir, "state.json")
 	data, err := os.ReadFile(statePath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -379,7 +379,7 @@ func (app *application) load() error {
 		corruptPath := fmt.Sprintf("%s.corrupt.%d", statePath, time.Now().Unix())
 		_ = os.Rename(statePath, corruptPath)
 		log.Printf("повреждённый state.json перемещён в %s: %v", corruptPath, err)
-		app.state = state{Mode: "rules", Capture: "system", StrictRoute: true, Routing: defaultRoutingState()}
+		app.state = state{Mode: "rules", Capture: "system", Routing: defaultRoutingState()}
 		return nil
 	}
 	transformStateSecrets(&app.state, unprotectSecret)

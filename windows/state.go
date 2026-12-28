@@ -35,10 +35,9 @@ type state struct {
 func (s *state) UnmarshalJSON(data []byte) error {
 	type stateAlias state
 	aux := stateAlias{
-		Mode:        s.Mode,
-		Capture:     s.Capture,
-		Routing:     s.Routing,
-		StrictRoute: true,
+		Mode:    s.Mode,
+		Capture: s.Capture,
+		Routing: s.Routing,
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
