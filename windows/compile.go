@@ -103,9 +103,31 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	dnsServers := []object{
 		secureDirectDNSServer(useLocalDirectFallback, "dns-direct"),
 	}
+	// Collect all non-IP VPN server domains so libcronet (NaiveProxy) and other outbounds
+	// never deadlock trying to resolve or route their own server hostname through the VPN tunnel.
+	var serverDomains []string
+	seenServerDomain := map[string]bool{}
+	for _, p := range s.Profiles {
+		host, _ := p.Outbound["server"].(string)
+		host = strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+		if host == "" {
+			continue
+		}
+		if _, err := netip.ParseAddr(host); err == nil {
+			continue
+		}
+		if !seenServerDomain[host] {
+			seenServerDomain[host] = true
+			serverDomains = append(serverDomains, host)
+		}
+	}
+
 	dnsRules := []object{}
 	if dnsStrategy == "ipv4_only" {
 		dnsRules = append(dnsRules, object{"query_type": []string{"AAAA"}, "action": "predefined", "rcode": "NOERROR"})
+	}
+	if len(serverDomains) > 0 {
+		dnsRules = append(dnsRules, object{"domain": serverDomains, "action": "route", "server": "dns-direct"})
 	}
 	dnsFinal := "dns-direct"
 
@@ -138,6 +160,9 @@ func compile(s state, port, apiPort int, secret string) compiled {
 			{"ip_cidr": []string{"198.18.0.0/15", "fdcb:672e:9ad1::/126"}, "invert": true},
 		},
 	})
+	if len(serverDomains) > 0 {
+		rules = append(rules, object{"domain": serverDomains, "action": "route", "outbound": "direct"})
+	}
 	if dnsStrategy == "ipv4_only" {
 		rules = append(rules, object{"ip_version": 6, "action": "reject"})
 	}

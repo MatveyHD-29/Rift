@@ -480,11 +480,26 @@ object SingBoxCompiler {
             }
         }
 
+        // Collect all non-IP VPN server domains so sidecars (libnaive.so) and outbounds
+        // never deadlock resolving or routing their own server hostname through the tunnel.
+        val serverDomains = linkedSetOf<String>()
+        for (p in state.profiles) {
+            val h = p.server.trim().trim('[', ']').lowercase()
+            if (h.isNotEmpty() && !h.all { it.isDigit() || it == '.' } && !h.contains(':')) {
+                serverDomains.add(h)
+            }
+        }
+
         val ruleSets = linkedMapOf<String, JSONObject>()
         val rawRules = mutableListOf<JSONObject>()
         rawRules.add(JSONObject().put("action", "sniff"))
         rawRules.add(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
         rawRules.add(JSONObject().put("ip_is_private", true).put("action", "route").put("outbound", "direct"))
+        if (serverDomains.isNotEmpty()) {
+            val domArr = JSONArray()
+            serverDomains.forEach { domArr.put(it) }
+            rawRules.add(JSONObject().put("domain", domArr).put("action", "route").put("outbound", "direct"))
+        }
         rawRules.add(JSONObject().put("ip_version", 6).put("action", "reject"))
 
         var finalOutbound = if (activeNodeTag.isNotEmpty()) "proxy" else "direct"
@@ -581,6 +596,16 @@ object SingBoxCompiler {
                 .put("action", "predefined")
                 .put("rcode", "NOERROR")
         )
+        if (serverDomains.isNotEmpty()) {
+            val domArr = JSONArray()
+            serverDomains.forEach { domArr.put(it) }
+            dnsRules.put(
+                JSONObject()
+                    .put("domain", domArr)
+                    .put("action", "route")
+                    .put("server", "dns-direct")
+            )
+        }
         if (dnsUserRules.isNotEmpty()) {
             for (dr in compactDnsRules(dnsUserRules)) {
                 dnsRules.put(dr)
