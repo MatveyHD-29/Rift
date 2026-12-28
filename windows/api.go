@@ -512,7 +512,7 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 		out := object{}
 		if core != nil && core.running() {
 			needsReload := hadFallback || capture == "tun" ||
-				oldProto == "http" || oldProto == "https" || newProto == "http" || newProto == "https"
+				isTCPOnlyProto(oldProto) || isTCPOnlyProto(newProto)
 			if !needsReload {
 				if body, err := json.Marshal(object{"name": "node-" + input.ID}); err == nil {
 					if err := core.request(r.Context(), http.MethodPut, "/proxies/proxy", bytes.NewReader(body), nil); err != nil {

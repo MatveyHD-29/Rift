@@ -5,6 +5,15 @@ import (
 	"strings"
 )
 
+func isTCPOnlyProto(proto string) bool {
+	switch strings.ToLower(strings.TrimSpace(proto)) {
+	case "http", "https", "naive":
+		return true
+	default:
+		return false
+	}
+}
+
 func tuneOutbound(outbound object, utlsFingerprint string, tlsFragment bool) {
 	kind := strings.ToLower(fmt.Sprint(outbound["type"]))
 	if contains([]string{"http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls", "naive"}, kind) {

@@ -338,3 +338,89 @@ func TestAuditFixes_APIUpdaterResilienceAndConcurrency(t *testing.T) {
 		t.Fatalf("expected verifyUpdateFile to reject short expectedHex without panicking")
 	}
 }
+
+func TestPostAudit_TUNNaiveProtection(t *testing.T) {
+	if !isTCPOnlyProto("naive") || !isTCPOnlyProto("http") || !isTCPOnlyProto("https") {
+		t.Fatalf("expected naive/http/https to be TCP-only")
+	}
+	if isTCPOnlyProto("hysteria2") || isTCPOnlyProto("vless") || isTCPOnlyProto("wireguard") {
+		t.Fatalf("expected hysteria2/vless/wireguard to support UDP")
+	}
+
+	pNaive := profile{
+		ID:   "naive1",
+		Name: "Naive-DE",
+		Outbound: object{
+			"type":        "naive",
+			"server":      "198.51.100.77",
+			"server_port": 443,
+			"username":    "u",
+			"password":    "p",
+			"tls":         object{"enabled": true, "server_name": "naive.example.com"},
+		},
+	}
+	s := state{
+		Profiles:      []profile{pNaive},
+		ActiveProfile: pNaive.ID,
+		Mode:          "rules",
+		Capture:       "tun",
+		SecureDNS:     "udp",
+		DNSStrategy:   "prefer_ipv4",
+		Routing: routingState{
+			DefaultPolicy: "PROXY",
+			Groups: []ruleGroup{
+				{ID: "g1", Name: "Direct", Policy: "DIRECT", Enabled: true, Rules: []ruleEntry{
+					{Kind: "DOMAIN-SUFFIX", Value: "local.example.ru"},
+				}},
+			},
+		},
+	}
+	c := compile(s, 10808, 9090, "preview")
+
+	dnsObj := c.Config["dns"].(object)
+	if dnsObj["strategy"] != "ipv4_only" {
+		t.Fatalf("expected ipv4_only DNS strategy for TUN+Naive, got %v", dnsObj["strategy"])
+	}
+	dnsServers := dnsObj["servers"].([]object)
+	foundRemoteDoH := false
+	for _, srv := range dnsServers {
+		if srv["tag"] == "dns-remote" && srv["type"] == "https" {
+			foundRemoteDoH = true
+		}
+	}
+	if !foundRemoteDoH {
+		t.Fatalf("expected dns-remote to upgrade from udp to DoH for Naive, got %+v", dnsServers)
+	}
+
+	routeRules := c.Config["route"].(object)["rules"].([]object)
+	directIdx, udpRejectIdx := -1, -1
+	for i, r := range routeRules {
+		if r["outbound"] == "direct" {
+			if ds, ok := r["domain_suffix"].([]string); ok && len(ds) > 0 && ds[0] == "local.example.ru" {
+				directIdx = i
+			}
+		}
+		if r["network"] == "udp" && r["port"] == nil && r["action"] == "reject" {
+			udpRejectIdx = i
+		}
+	}
+	if directIdx < 0 || udpRejectIdx < 0 || udpRejectIdx < directIdx {
+		t.Fatalf("expected global UDP reject AFTER user DIRECT rule for Naive: directIdx=%d udpRejectIdx=%d", directIdx, udpRejectIdx)
+	}
+
+	inbounds := c.Config["inbounds"].([]object)
+	foundExclude := false
+	for _, inb := range inbounds {
+		if inb["type"] == "tun" {
+			excludes := inb["route_exclude_address"].([]string)
+			for _, cidr := range excludes {
+				if cidr == "198.51.100.77/32" {
+					foundExclude = true
+				}
+			}
+		}
+	}
+	if !foundExclude {
+		t.Fatalf("expected naive server IP 198.51.100.77/32 in tun route_exclude_address")
+	}
+}

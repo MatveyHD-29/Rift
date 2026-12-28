@@ -25,6 +25,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	var endpoints []object
 	tags := map[string]string{"DIRECT": "direct", "REJECT": "reject", "REJECT-DROP": "reject", "PROXY": "proxy"}
 	var proxyMembers []string
+	var preResolvedCIDRs []string
 
 	for _, p := range s.Profiles {
 		tag := "node-" + p.ID
@@ -54,6 +55,12 @@ func compile(s state, port, apiPort int, secret string) compiled {
 								tlsObj["server_name"] = host
 							}
 							outbound["server"] = resolved
+							for _, a := range addrs {
+								a = a.Unmap()
+								if a.Is4() {
+									preResolvedCIDRs = append(preResolvedCIDRs, a.String()+"/32")
+								}
+							}
 						}
 					}
 				}
@@ -80,12 +87,11 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		}
 	}
 
-	selectedIsHTTP := false
+	selectedIsTCPOnly := false
 	for _, p := range s.Profiles {
 		if "node-"+p.ID == selected {
-			t := strings.ToLower(fmt.Sprint(p.Outbound["type"]))
-			if t == "http" || t == "https" {
-				selectedIsHTTP = true
+			if isTCPOnlyProto(fmt.Sprint(p.Outbound["type"])) {
+				selectedIsTCPOnly = true
 			}
 			break
 		}
@@ -118,7 +124,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 
 	// Compile DNS (Secure DNS DoH/DoT for remote; fast local/UDP with fallback for direct)
 	dnsStrategy := s.DNSStrategy
-	if dnsStrategy == "" || (selectedIsHTTP && s.Capture == "tun") {
+	if dnsStrategy == "" || (selectedIsTCPOnly && s.Capture == "tun") {
 		dnsStrategy = "ipv4_only"
 	}
 	useLocalDirectFallback := false
@@ -158,7 +164,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 
 	if selected != "" {
 		remotePreset := s.SecureDNS
-		if selectedIsHTTP && remotePreset == "udp" {
+		if selectedIsTCPOnly && remotePreset == "udp" {
 			remotePreset = "cloudflare-doh"
 		}
 		dnsServers = append(dnsServers, secureRemoteDNSServer(remotePreset, "dns-remote"))
@@ -300,11 +306,11 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		rules = append(rules, compactRules(userRules)...)
 	}
 
-	// Place global QUIC/UDP-443 (and HTTP-proxy UDP) rejects AFTER user DIRECT/server rules so DIRECT traffic is not broken.
+	// Place global QUIC/UDP-443 (and TCP-only proxy UDP) rejects AFTER user DIRECT/server rules so DIRECT traffic is not broken.
 	if selected != "" {
 		rules = append(rules, object{"network": "udp", "port": 443, "action": "reject"})
 		rules = append(rules, object{"protocol": "quic", "action": "reject"})
-		if selectedIsHTTP {
+		if selectedIsTCPOnly {
 			rules = append(rules, object{"network": "udp", "action": "reject"})
 		}
 	}
@@ -362,6 +368,9 @@ func compile(s state, port, apiPort int, secret string) compiled {
 			for _, cidr := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"} {
 				addExclude(cidr)
 			}
+		}
+		for _, cidr := range preResolvedCIDRs {
+			addExclude(cidr)
 		}
 		usedServerTags := map[string]bool{}
 		if selected != "" {
