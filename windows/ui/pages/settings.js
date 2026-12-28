@@ -181,17 +181,19 @@ function settings() {
     ),
     button(availableUpdate?.available ? `Обновить до v${availableUpdate.latestVersion}` : "Проверить обновления", async () => {
       try {
-        if (availableUpdate?.available) {
-          await openUpdateProgressModal(availableUpdate.latestVersion);
-          return;
-        }
+        const hadAvailable = !!availableUpdate?.available;
         const info = await api("/api/action", {action: "check-update"}, 12000);
         availableUpdate = info;
         if (info.available) {
+          if (hadAvailable) {
+            await openUpdateProgressModal(info.latestVersion);
+            return;
+          }
           notify(`Найдена новая версия v${info.latestVersion}. Нажмите «Обновить» для установки`, false, true);
           render();
         } else {
           notify(`Установлена последняя версия v${info.currentVersion}`, false, true);
+          if (hadAvailable) render();
         }
       } catch (err) {
         notify(err.message, true);

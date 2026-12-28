@@ -103,6 +103,7 @@ internal fun SettingsScreen(
     var updateModalVersion by remember { mutableStateOf<String?>(null) }
     var updateProgress by remember { mutableStateOf(Updater.DownloadProgress()) }
     var pendingApk by remember { mutableStateOf<java.io.File?>(null) }
+    var pendingApkVersion by remember { mutableStateOf<String?>(null) }
     val reducedMotion = RiftGlobeConfig.isReducedMotion(context)
     var openSection by rememberSaveable { mutableStateOf("") }
     val privateDnsHostname = remember {
@@ -231,10 +232,19 @@ internal fun SettingsScreen(
                             scope.launch {
                                 updating = true
                                 try {
-                                    val info = if (availableUpdate?.available == true) availableUpdate else Updater.check()
+                                    // Always fetch releases/latest so multi-version jumps (e.g. v1.0.1.3 -> v1.0.1.5)
+                                    // never download a stale cached release URL.
+                                    val info = Updater.check()
                                     onUpdateInfo(info)
                                     if (info.available && info.downloadUrl.isNotEmpty()) {
-                                        val existing = pendingApk?.takeIf { it.exists() }
+                                        val existing = if (pendingApkVersion == info.latestVersion) {
+                                            pendingApk?.takeIf { it.exists() }
+                                        } else {
+                                            pendingApk?.delete()
+                                            pendingApk = null
+                                            pendingApkVersion = null
+                                            null
+                                        }
                                         if (existing != null) {
                                             if (Updater.installApk(context, existing)) {
                                                 updateModalVersion = null
@@ -254,6 +264,7 @@ internal fun SettingsScreen(
                                             updateProgress = prog
                                         }
                                         pendingApk = apk
+                                        pendingApkVersion = info.latestVersion
                                         if (Updater.installApk(context, apk)) {
                                             updateModalVersion = null
                                         } else {
