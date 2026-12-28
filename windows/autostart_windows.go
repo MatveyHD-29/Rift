@@ -68,6 +68,10 @@ func hasRunKey() bool {
 	return err == nil && size > 2
 }
 
+func formatAutoStartRunValue(exePath string) string {
+	return fmt.Sprintf(`"%s" -minimized`, exePath)
+}
+
 func setRunKey(exePath string) error {
 	key, err := openAutoStartKey(syscall.KEY_SET_VALUE)
 	if err != nil {
@@ -75,7 +79,7 @@ func setRunKey(exePath string) error {
 	}
 	defer syscall.RegCloseKey(key)
 	field, _ := syscall.UTF16PtrFromString(autoStartValueName)
-	val := fmt.Sprintf(`"%s"`, exePath)
+	val := formatAutoStartRunValue(exePath)
 	utf16Val, err := syscall.UTF16FromString(val)
 	if err != nil {
 		return err
@@ -177,7 +181,8 @@ func buildAutoStartTaskXML(exePath, workDir, userID string) []byte {
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>"%s"</Command>
+      <Command>%s</Command>
+      <Arguments>-minimized</Arguments>
       <WorkingDirectory>%s</WorkingDirectory>
     </Exec>
   </Actions>
@@ -234,49 +239,18 @@ func setAutoStart(enabled bool) error {
 	if err != nil {
 		return err
 	}
-	workDir := filepath.Dir(exe)
-
-	// Write task XML inside a private 0700 app-data directory instead of shared %TEMP% to avoid TOCTOU.
-	xmlDir := ""
-	if cfgDir, cfgErr := os.UserConfigDir(); cfgErr == nil && cfgDir != "" {
-		cand := filepath.Join(cfgDir, "Rift")
-		if os.MkdirAll(cand, 0700) == nil {
-			xmlDir = cand
-		}
+	// Standard HKCU\Software\Microsoft\Windows\CurrentVersion\Run starts after Explorer's
+	// desktop/tray shell is ready, requires no UAC/Admin rights, and avoids legacy HighestAvailable
+	// Task Scheduler permission conflicts.
+	if err := setRunKey(exe); err != nil {
+		return fmt.Errorf("не удалось включить автозапуск: %w", err)
 	}
-	xmlFile, err := os.CreateTemp(xmlDir, "rift-autostart-*.xml")
-	if err != nil {
-		log.Printf("autostart: failed to create temp XML: %v", err)
-		return fmt.Errorf("не удалось подготовить задачу автозапуска: %w", err)
-	}
-	xmlPath := xmlFile.Name()
-	defer os.Remove(xmlPath)
-	_ = xmlFile.Chmod(0600)
-	if _, err := xmlFile.Write(buildAutoStartTaskXML(exe, workDir, currentWindowsUserID())); err != nil {
-		_ = xmlFile.Close()
-		log.Printf("autostart: failed to write temp XML: %v", err)
-		return fmt.Errorf("не удалось записать задачу автозапуска: %w", err)
-	}
-	if err := xmlFile.Close(); err != nil {
-		log.Printf("autostart: failed to close temp XML: %v", err)
-		return fmt.Errorf("не удалось сохранить задачу автозапуска: %w", err)
-	}
-
-	// LeastPrivilege tasks can be created without UAC; fall back to HKCU Run if Task Scheduler refuses.
-	createCmd := exec.Command("schtasks.exe", "/Create", "/F", "/TN", autoStartTaskName, "/XML", xmlPath)
-	prepareCore(createCmd)
-	if out, err := createCmd.CombinedOutput(); err != nil {
-		log.Printf("autostart: schtasks create failed: %v (%s); falling back to HKCU Run", err, strings.TrimSpace(string(out)))
-		if rkErr := setRunKey(exe); rkErr != nil {
-			return fmt.Errorf("не удалось включить автозапуск: %w", rkErr)
-		}
-		setAutoStartCache(true)
-		return nil
-	}
-
-	if !hasScheduledTaskByName(autoStartTaskName) {
-		if rkErr := setRunKey(exe); rkErr != nil {
-			return fmt.Errorf("задача автозапуска не появилась в планировщике Windows")
+	// Best-effort cleanup of any legacy Task Scheduler entry so Windows does not launch a duplicate copy.
+	if hasScheduledTaskByName(autoStartTaskName) {
+		delCmd := exec.Command("schtasks.exe", "/Delete", "/TN", autoStartTaskName, "/F")
+		prepareCore(delCmd)
+		if out, delErr := delCmd.CombinedOutput(); delErr != nil {
+			log.Printf("autostart: legacy scheduled task cleanup skipped (non-fatal): %v (%s)", delErr, strings.TrimSpace(string(out)))
 		}
 	}
 	setAutoStartCache(true)

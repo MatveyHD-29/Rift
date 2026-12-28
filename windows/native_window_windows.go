@@ -36,8 +36,11 @@ var (
 	getWindowRectProc    = user32.NewProc("GetWindowRect")
 	isIconicProc         = user32.NewProc("IsIconic")
 	isZoomedProc         = user32.NewProc("IsZoomed")
-	destroyWindowProc    = user32.NewProc("DestroyWindow")
-	destroyIconProc      = user32.NewProc("DestroyIcon")
+	destroyWindowProc      = user32.NewProc("DestroyWindow")
+	destroyIconProc        = user32.NewProc("DestroyIcon")
+	registerWindowMessageW = user32.NewProc("RegisterWindowMessageW")
+
+	wmTaskbarCreated uint32
 )
 
 const (
@@ -395,6 +398,12 @@ func mainWindowSubclassProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) ui
 
 func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	ui := getActiveNativeUI()
+	if wmTaskbarCreated != 0 && msg == wmTaskbarCreated {
+		if ui != nil {
+			ui.addTrayIcon()
+		}
+		return 0
+	}
 	switch msg {
 	case wmAppTray:
 		switch lParam {
@@ -469,10 +478,21 @@ func (ui *nativeUI) setupTray() {
 		return
 	}
 	ui.trayHwnd = hwnd
+	if msgName, err := syscall.UTF16PtrFromString("TaskbarCreated"); err == nil {
+		if id, _, _ := registerWindowMessageW.Call(uintptr(unsafe.Pointer(msgName))); id != 0 {
+			wmTaskbarCreated = uint32(id)
+		}
+	}
+	ui.addTrayIcon()
+}
 
+func (ui *nativeUI) addTrayIcon() {
+	if ui.trayHwnd == 0 {
+		return
+	}
 	var nid notifyIconDataW
 	nid.CbSize = uint32(unsafe.Sizeof(nid))
-	nid.HWnd = hwnd
+	nid.HWnd = ui.trayHwnd
 	nid.UID = 1
 	nid.UFlags = nifMsg | nifIcon | nifTip
 	nid.UCallbackMessage = wmAppTray

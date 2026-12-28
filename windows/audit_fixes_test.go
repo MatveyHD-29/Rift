@@ -485,3 +485,39 @@ func TestPostAudit_DiscordVoiceUDPMatrix(t *testing.T) {
 		}
 	}
 }
+
+func TestPostAudit_WindowsAutostart(t *testing.T) {
+	val := formatAutoStartRunValue(`C:\Program Files\Rift\Rift.exe`)
+	want := `"C:\Program Files\Rift\Rift.exe" -minimized`
+	if val != want {
+		t.Fatalf("formatAutoStartRunValue mismatch: got %q, want %q", val, want)
+	}
+
+	rawXML := buildAutoStartTaskXML(`C:\Program Files\Rift\Rift.exe`, `C:\Program Files\Rift`, `S-1-5-21-1000`)
+	if len(rawXML) < 2 || rawXML[0] != 0xFF || rawXML[1] != 0xFE {
+		t.Fatalf("expected UTF-16LE BOM in Task XML")
+	}
+	// Decode UTF-16LE body for assertions
+	u16 := make([]uint16, (len(rawXML)-2)/2)
+	for i := range u16 {
+		u16[i] = uint16(rawXML[2+i*2]) | uint16(rawXML[3+i*2])<<8
+	}
+	xmlText := string(utf16Decode(u16))
+	if !strings.Contains(xmlText, `<Command>C:\Program Files\Rift\Rift.exe</Command>`) {
+		t.Fatalf("expected unquoted <Command> in Task XML, got:\n%s", xmlText)
+	}
+	if !strings.Contains(xmlText, `<Arguments>-minimized</Arguments>`) {
+		t.Fatalf("expected <Arguments>-minimized</Arguments> in Task XML")
+	}
+	if !strings.Contains(xmlText, `<RunLevel>LeastPrivilege</RunLevel>`) {
+		t.Fatalf("expected LeastPrivilege RunLevel in Task XML")
+	}
+}
+
+func utf16Decode(u []uint16) []rune {
+	out := make([]rune, len(u))
+	for i, v := range u {
+		out[i] = rune(v)
+	}
+	return out
+}
