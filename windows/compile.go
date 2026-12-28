@@ -33,6 +33,31 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		if fmt.Sprint(outbound["type"]) == "wireguard" {
 			endpoints = append(endpoints, wireguardEndpoint(tag, outbound))
 		} else {
+			// In Windows TUN mode, libcronet.dll (NaiveProxy) uses Chromium's native stack and does not
+			// obey Go's auto_detect_interface socket binding; pre-resolving its hostname to IPv4 (while
+			// preserving TLS server_name) lets route_exclude_address bypass TUN cleanly without DNS deadlock.
+			if s.Capture == "tun" && secret != "preview" && strings.EqualFold(fmt.Sprint(outbound["type"]), "naive") {
+				host := strings.Trim(strings.TrimSpace(fmt.Sprint(outbound["server"])), "[]")
+				if host != "" {
+					if _, err := netip.ParseAddr(host); err != nil {
+						resolveCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+						addrs, rErr := net.DefaultResolver.LookupNetIP(resolveCtx, "ip4", host)
+						cancel()
+						if rErr == nil && len(addrs) > 0 {
+							resolved := addrs[0].Unmap().String()
+							tlsObj, _ := outbound["tls"].(object)
+							if tlsObj == nil {
+								tlsObj = object{"enabled": true}
+								outbound["tls"] = tlsObj
+							}
+							if strings.TrimSpace(fmt.Sprint(tlsObj["server_name"])) == "" {
+								tlsObj["server_name"] = host
+							}
+							outbound["server"] = resolved
+						}
+					}
+				}
+			}
 			tuneOutbound(outbound, s.UTLSFingerprint, s.TLSFragment)
 			outbounds = append(outbounds, outbound)
 		}
