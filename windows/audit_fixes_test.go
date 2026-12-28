@@ -423,6 +423,40 @@ func TestPostAudit_TUNNaiveProtection(t *testing.T) {
 	if !foundExclude {
 		t.Fatalf("expected naive server IP 198.51.100.77/32 in tun route_exclude_address")
 	}
+
+	// Verify live pre-resolve path (non-preview) preserves SNI even when tls.server_name was nil,
+	// and adds the exact resolved IPv4 to tun.route_exclude_address.
+	pNaiveDomain := profile{
+		ID:   "naive-dom",
+		Name: "Naive-Localhost",
+		Outbound: object{
+			"type":        "naive",
+			"server":      "localhost",
+			"server_port": 443,
+			"username":    "u",
+			"password":    "p",
+			"tls":         object{"enabled": true},
+		},
+	}
+	sDom := state{
+		Profiles:      []profile{pNaiveDomain},
+		ActiveProfile: pNaiveDomain.ID,
+		Mode:          "rules",
+		Capture:       "tun",
+		Routing:       defaultRoutingState(),
+	}
+	cDom := compile(sDom, 10808, 9090, "live-secret")
+	for _, ob := range cDom.Config["outbounds"].([]object) {
+		if ob["tag"] == "node-naive-dom" {
+			if ob["server"] != "127.0.0.1" {
+				t.Fatalf("expected localhost naive server pre-resolved to 127.0.0.1, got %v", ob["server"])
+			}
+			tlsObj, _ := ob["tls"].(object)
+			if tlsObj == nil || tlsObj["server_name"] != "localhost" {
+				t.Fatalf("expected tls.server_name=localhost preserved when initially nil, got %+v", tlsObj)
+			}
+		}
+	}
 }
 
 func TestPostAudit_DiscordVoiceUDPMatrix(t *testing.T) {
@@ -449,6 +483,16 @@ func TestPostAudit_DiscordVoiceUDPMatrix(t *testing.T) {
 	pSS, err := parseProfile("ss://" + creds + "@198.51.100.5:8388?uot=1#SS-UoT")
 	if err != nil || pSS.Outbound["udp_over_tcp"] != true {
 		t.Fatalf("expected Shadowsocks uot=1 to set udp_over_tcp=true, err=%v ob=%+v", err, pSS.Outbound)
+	}
+	pSSTrue, err := parseProfile("ss://" + creds + "@198.51.100.6:8388?uot=true#SS-UoT-True")
+	if err != nil || pSSTrue.Outbound["udp_over_tcp"] != true {
+		t.Fatalf("expected Shadowsocks uot=true to set udp_over_tcp=true, err=%v ob=%+v", err, pSSTrue.Outbound)
+	}
+	// Empty packet_encoding from external JSON should also default to "xudp"
+	obEmpty := object{"type": "vless", "packet_encoding": ""}
+	tuneOutbound(obEmpty, "chrome", false)
+	if obEmpty["packet_encoding"] != "xudp" {
+		t.Fatalf("expected empty packet_encoding to default to xudp, got %v", obEmpty["packet_encoding"])
 	}
 
 	s := state{

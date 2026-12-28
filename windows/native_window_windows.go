@@ -490,16 +490,35 @@ func (ui *nativeUI) addTrayIcon() {
 	if ui.trayHwnd == 0 {
 		return
 	}
+	status := "disconnected"
+	if ui.app != nil {
+		ui.app.mu.Lock()
+		if ui.app.connStatus != "" {
+			status = ui.app.connStatus
+		}
+		ui.app.mu.Unlock()
+	}
+	hIcon := ui.hIcon
+	if hIcon == 0 && ui.statusIcons != nil {
+		if pair, ok := ui.statusIcons.get(status); ok && pair.small != 0 {
+			hIcon = pair.small
+		} else if pair, ok := ui.statusIcons.get("disconnected"); ok && pair.small != 0 {
+			hIcon = pair.small
+		}
+	}
 	var nid notifyIconDataW
 	nid.CbSize = uint32(unsafe.Sizeof(nid))
 	nid.HWnd = ui.trayHwnd
 	nid.UID = 1
 	nid.UFlags = nifMsg | nifIcon | nifTip
 	nid.UCallbackMessage = wmAppTray
-	nid.HIcon = ui.hIcon
+	nid.HIcon = hIcon
 	tip, _ := syscall.UTF16FromString("Rift")
 	copy(nid.SzTip[:], tip)
 	shellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+	if status != "disconnected" {
+		ui.setStatus(status)
+	}
 }
 
 func (ui *nativeUI) removeTray() {

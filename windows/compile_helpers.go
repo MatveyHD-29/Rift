@@ -33,7 +33,7 @@ func tuneOutbound(outbound object, utlsFingerprint string, tlsFragment bool) {
 	}
 
 	if kind == "vless" || kind == "vmess" {
-		if _, set := outbound["packet_encoding"]; !set {
+		if enc, _ := outbound["packet_encoding"].(string); strings.TrimSpace(enc) == "" {
 			outbound["packet_encoding"] = "xudp"
 		}
 	}

@@ -51,7 +51,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 								tlsObj = object{"enabled": true}
 								outbound["tls"] = tlsObj
 							}
-							if strings.TrimSpace(fmt.Sprint(tlsObj["server_name"])) == "" {
+							if sn, _ := tlsObj["server_name"].(string); strings.TrimSpace(sn) == "" {
 								tlsObj["server_name"] = host
 							}
 							outbound["server"] = resolved

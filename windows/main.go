@@ -134,6 +134,9 @@ func main() {
 		}
 	}
 	if err != nil {
+		if *minimized {
+			return
+		}
 		if *visible {
 			if reopened := reopenRunningInstance(*data); reopened {
 				return
