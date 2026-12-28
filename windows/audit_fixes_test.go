@@ -424,3 +424,64 @@ func TestPostAudit_TUNNaiveProtection(t *testing.T) {
 		t.Fatalf("expected naive server IP 198.51.100.77/32 in tun route_exclude_address")
 	}
 }
+
+func TestPostAudit_DiscordVoiceUDPMatrix(t *testing.T) {
+	// 1. VLESS & VMess default to packet_encoding="xudp" for reliable Discord Voice UDP relay
+	pVLESS, err := parseProfile("vless://11111111-1111-1111-1111-111111111111@198.51.100.2:443?security=tls&sni=a.example#VLESS")
+	if err != nil {
+		t.Fatalf("parseProfile(vless) failed: %v", err)
+	}
+	vmessJSON, _ := json.Marshal(map[string]any{
+		"v": "2", "ps": "VMess", "add": "198.51.100.3", "port": 443,
+		"id": "11111111-1111-1111-1111-111111111111", "aid": 0, "scy": "auto", "net": "tcp",
+	})
+	pVMess, err := parseProfile("vmess://" + base64.StdEncoding.EncodeToString(vmessJSON))
+	if err != nil {
+		t.Fatalf("parseProfile(vmess) failed: %v", err)
+	}
+	// Explicit packetEncoding must not be overwritten
+	pVLESSExplicit, err := parseProfile("vless://11111111-1111-1111-1111-111111111111@198.51.100.4:443?security=tls&sni=a.example&packetEncoding=packetaddr#VLESS-PA")
+	if err != nil {
+		t.Fatalf("parseProfile(vless explicit) failed: %v", err)
+	}
+	// 2. Shadowsocks uot=1 -> udp_over_tcp: true
+	creds := base64.RawURLEncoding.EncodeToString([]byte("aes-256-gcm:secretPass"))
+	pSS, err := parseProfile("ss://" + creds + "@198.51.100.5:8388?uot=1#SS-UoT")
+	if err != nil || pSS.Outbound["udp_over_tcp"] != true {
+		t.Fatalf("expected Shadowsocks uot=1 to set udp_over_tcp=true, err=%v ob=%+v", err, pSS.Outbound)
+	}
+
+	s := state{
+		Profiles:      []profile{pVLESS, pVMess, pVLESSExplicit, pSS},
+		ActiveProfile: pVLESS.ID,
+		Mode:          "rules",
+		Capture:       "tun",
+		Routing:       defaultRoutingState(),
+	}
+	c := compile(s, 10808, 9090, "preview")
+
+	// Verify compiled outbounds
+	outbounds := c.Config["outbounds"].([]object)
+	gotEnc := map[string]any{}
+	for _, ob := range outbounds {
+		if tag, ok := ob["tag"].(string); ok {
+			gotEnc[tag] = ob["packet_encoding"]
+		}
+	}
+	if gotEnc["node-"+pVLESS.ID] != "xudp" {
+		t.Fatalf("expected compiled VLESS packet_encoding=xudp, got %v", gotEnc["node-"+pVLESS.ID])
+	}
+	if gotEnc["node-"+pVMess.ID] != "xudp" {
+		t.Fatalf("expected compiled VMess packet_encoding=xudp, got %v", gotEnc["node-"+pVMess.ID])
+	}
+	if gotEnc["node-"+pVLESSExplicit.ID] != "packetaddr" {
+		t.Fatalf("expected explicit packet_encoding=packetaddr preserved, got %v", gotEnc["node-"+pVLESSExplicit.ID])
+	}
+
+	// Verify VLESS in TUN does NOT add global network:udp reject (only udp/443 QUIC reject)
+	for _, r := range c.Config["route"].(object)["rules"].([]object) {
+		if r["network"] == "udp" && r["port"] == nil && r["action"] == "reject" {
+			t.Fatalf("UDP-capable VLESS must NOT have global network:udp reject rule")
+		}
+	}
+}

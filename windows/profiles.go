@@ -383,6 +383,9 @@ func parseShadowsocks(value string) (profile, bool) {
 		name, opts, _ := strings.Cut(plugin, ";")
 		server["plugin"], server["plugin_opts"] = name, opts
 	}
+	if uot := strings.ToLower(strings.TrimSpace(query.Get("uot"))); uot == "1" || uot == "true" {
+		server["udp_over_tcp"] = true
+	}
 	return newProfile(name, server), true
 }
 

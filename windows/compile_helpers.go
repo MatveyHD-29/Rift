@@ -32,6 +32,12 @@ func tuneOutbound(outbound object, utlsFingerprint string, tlsFragment bool) {
 		}
 	}
 
+	if kind == "vless" || kind == "vmess" {
+		if _, set := outbound["packet_encoding"]; !set {
+			outbound["packet_encoding"] = "xudp"
+		}
+	}
+
 	tls, ok := outbound["tls"].(object)
 	if !ok || tls == nil || tls["enabled"] != true {
 		return
