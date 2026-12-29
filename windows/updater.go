@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	appVersion = "1.0.1.5"
+	appVersion = "1.0.1.6"
 	githubRepo = "MatveyHD-29/Rift"
 )
 
