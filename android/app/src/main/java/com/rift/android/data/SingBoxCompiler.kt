@@ -650,8 +650,9 @@ object SingBoxCompiler {
         }
         val inbounds = JSONArray().put(mixedInbound)
 
+        // Omit cache_file (matching Windows compile.go) so sing-box never overrides selector.default
+        // with a previously cached server from cache.db after switching profiles.
         val experimental = JSONObject()
-            .put("cache_file", JSONObject().put("enabled", true).put("path", cacheDbPath))
             .put("clash_api", JSONObject().put("external_controller", "127.0.0.1:$apiPort").put("secret", apiSecret))
 
         val root = JSONObject()

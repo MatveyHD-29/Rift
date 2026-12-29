@@ -291,6 +291,9 @@ class RiftVpnService : VpnService() {
         // On network handover reconnect, keep tunInterface open (make-before-break) so Android
         // cannot leak unencrypted packets onto the raw interface while sing-box restarts.
         stopVpnInternal(keepTun = isReconnect)
+        if (!isReconnect) {
+            domainRecorder.clear()
+        }
         _runtime.value = RuntimeState(connecting = true)
         notifyExternalUi()
         try {
@@ -314,7 +317,8 @@ class RiftVpnService : VpnService() {
                 clashApi.configure(apiPort, proxyPort, apiSecret, proxyUser, proxyPass)
 
                 val cacheDbFile = File(filesDir, "cache.db")
-                val cacheDb = cacheDbFile.absolutePath
+                runCatching { cacheDbFile.delete() }
+                val cacheDb = ""
                 val naiveLocalPorts = withContext(Dispatchers.IO) {
                     naiveSidecar.startForProfiles(applicationContext, state.profiles) { line ->
                         synchronized(logLines) {
