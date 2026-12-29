@@ -291,7 +291,10 @@ func (app *application) startEngine(ctx context.Context, s state, proxyPort int)
 	go func() {
 		e.err = e.cmd.Wait()
 		_ = os.Remove(pidFile)
-		<-scanned
+		select {
+		case <-scanned:
+		case <-time.After(time.Second):
+		}
 		e.mu.Lock()
 		rel := e.releaseSys
 		e.releaseSys = nil
@@ -527,6 +530,14 @@ func (e *engine) setDomainRecording(on bool) {
 }
 
 func (e *engine) stop() {
+	// Release Windows System Proxy immediately so apps do not stall against a dying core.
+	e.mu.Lock()
+	rel := e.releaseSys
+	e.releaseSys = nil
+	e.mu.Unlock()
+	if rel != nil {
+		rel()
+	}
 	e.recordMu.Lock()
 	if e.recordCancel != nil {
 		e.recordCancel()
@@ -538,19 +549,24 @@ func (e *engine) stop() {
 	}
 	select {
 	case <-e.done:
+		go flushWindowsDNSCache()
 		return
 	default:
 	}
 	if interruptCore(e.cmd.Process) == nil {
 		select {
 		case <-e.done:
+			go flushWindowsDNSCache()
 			return
-		case <-time.After(3 * time.Second):
+		case <-time.After(1500 * time.Millisecond):
 		}
 	}
 	_ = e.cmd.Process.Kill()
-	<-e.done
-	flushWindowsDNSCache()
+	select {
+	case <-e.done:
+	case <-time.After(2 * time.Second):
+	}
+	go flushWindowsDNSCache()
 }
 
 func materializeSets(ctx context.Context, dir, cache string, c compiled) error {

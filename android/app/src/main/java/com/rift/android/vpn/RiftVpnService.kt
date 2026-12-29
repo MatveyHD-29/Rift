@@ -708,6 +708,9 @@ class RiftVpnService : VpnService() {
             var cachedActiveTag = ""
             var cachedActiveName = ""
             var cachedFallbackActive = false
+            var consecutiveHealthFails = 0
+            var lastHealthCheckMs = System.currentTimeMillis()
+            var lastAutoReconnectMs = 0L
             while (isActive) {
                 val visible = uiVisible.get()
                 delay(if (visible) 2500L else 20_000L)
@@ -715,8 +718,26 @@ class RiftVpnService : VpnService() {
                     finishStopped(RuntimeState(connected = false, connecting = false, error = "Соединение с ядром потеряно"))
                     break
                 }
+                val now = System.currentTimeMillis()
+                val checkIntervalMs = if (visible) 45_000L else 90_000L
+                if (!underlyingNetworkLost && activeUnderlyingNetwork != null && now - lastHealthCheckMs >= checkIntervalMs) {
+                    lastHealthCheckMs = now
+                    val delayMs = measureActiveUnifiedDelayInternal()
+                    if (delayMs > 0) {
+                        consecutiveHealthFails = 0
+                    } else {
+                        consecutiveHealthFails++
+                        if (consecutiveHealthFails >= 2 && now - lastAutoReconnectMs >= 60_000L) {
+                            consecutiveHealthFails = 0
+                            lastAutoReconnectMs = now
+                            if (_runtime.value.connected) {
+                                launchStartVpn(isReconnect = true)
+                                break
+                            }
+                        }
+                    }
+                }
                 if (!visible) {
-                    // Do not run HTTP healthchecks while screen is off / Doze to avoid false disconnects.
                     continue
                 }
                 tick++

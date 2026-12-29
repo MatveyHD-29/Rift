@@ -74,6 +74,43 @@ func (app *application) watchEngine(eng *engine) {
 		}
 		app.mu.Unlock()
 	}()
+	// Lightweight stale-tunnel watchdog: auto-reloads if the tunnel silently stops passing traffic
+	// (e.g. ISP/DPI/NAT drop while sing-box process remains alive).
+	go func() {
+		ticker := time.NewTicker(45 * time.Second)
+		defer ticker.Stop()
+		consecutiveFails := 0
+		var lastReload time.Time
+		for {
+			select {
+			case <-eng.done:
+				return
+			case <-ticker.C:
+				app.mu.Lock()
+				stillActive := app.core == eng && app.connStatus == "connected"
+				app.mu.Unlock()
+				if !stillActive {
+					return
+				}
+				probeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_, err := eng.testProxyDelay(probeCtx, "proxy", 4000)
+				cancel()
+				if err == nil {
+					consecutiveFails = 0
+					continue
+				}
+				consecutiveFails++
+				if consecutiveFails >= 2 && time.Since(lastReload) >= 60*time.Second {
+					consecutiveFails = 0
+					lastReload = time.Now()
+					reloadCtx, rCancel := context.WithTimeout(context.Background(), 20*time.Second)
+					_ = app.reloadIfRunning(reloadCtx)
+					rCancel()
+					return
+				}
+			}
+		}
+	}()
 }
 
 func (app *application) reloadIfRunning(ctx context.Context) error {
