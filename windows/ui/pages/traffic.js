@@ -68,24 +68,18 @@ function trafficBody() {
   const needle = trafficFilter.toLowerCase();
   const logs = current.logs || [];
   if (trafficTab === "recorded") {
-    const sourceList = (recPaused && recFrozenList) ? recFrozenList : (current.recordedDomains || []);
+    const sourceList = current.recordedDomains || [];
     const allGroups = sourceList.filter(g =>
       !needle || g.base.includes(needle) || (g.hosts || []).some(h => h.host.includes(needle)));
     const groups = hideExistingRec ? allGroups.filter(g => !findDomainMatch(g.base)) : allGroups;
     const isRecording = Boolean(current.recording);
-    const pauseBtn = button(!isRecording ? "Старт" : (recPaused ? "Продолжить" : "Пауза"), async () => {
+    const pauseBtn = button(isRecording ? "Стоп" : "Старт", async () => {
+      recPaused = false;
+      recFrozenList = null;
       if (!isRecording) {
-        recPaused = false;
-        recFrozenList = null;
         await run({action: "start-domain-record"}, "Запись доменов запущена");
-        return;
-      }
-      if (recPaused) {
-        recPaused = false;
-        recFrozenList = null;
       } else {
-        recPaused = true;
-        recFrozenList = current.recordedDomains || [];
+        await run({action: "toggle-domain-record", enabled: false}, "Запись доменов остановлена");
       }
       $("traffic-body").replaceChildren(trafficBody());
     });

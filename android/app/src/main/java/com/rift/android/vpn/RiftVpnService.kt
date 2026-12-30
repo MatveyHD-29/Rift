@@ -445,6 +445,9 @@ class RiftVpnService : VpnService() {
                         }
                     }
 
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        builder.setMetered(false)
+                    }
                     val freshTun = builder.establish() ?: error("Не удалось создать VPN-интерфейс")
                     val prevTun = tunInterface
                     tunInterface = freshTun
@@ -453,10 +456,23 @@ class RiftVpnService : VpnService() {
                     }
                     freshTun
                 }
+                // Bind only to a real physical (non-VPN) network; cm.activeNetwork after establish()
+                // returns the VPN itself and breaks both VPN and bypassed (DIRECT) apps.
                 runCatching {
                     val cm = getSystemService(ConnectivityManager::class.java)
-                    val curNet = cm?.activeNetwork
-                    setUnderlyingNetworks(if (curNet != null) arrayOf(curNet) else null)
+                    val physNet = cm?.allNetworks
+                        ?.filter { net ->
+                            val caps = cm.getNetworkCapabilities(net)
+                            caps != null &&
+                                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                        }
+                        ?.maxByOrNull { net ->
+                            val caps = cm.getNetworkCapabilities(net)
+                            val validatedBonus = if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) 10 else 0
+                            validatedBonus + networkPriority(cm, net)
+                        }
+                    setUnderlyingNetworks(if (physNet != null) arrayOf(physNet) else null)
                 }
 
                 val tproxyConf = File(filesDir, "tproxy.yml")
@@ -713,6 +729,7 @@ class RiftVpnService : VpnService() {
             var cachedActiveName = ""
             var cachedFallbackActive = false
             var consecutiveHealthFails = 0
+            var lastHealthDownBytes = totalDownBytes
             var lastHealthCheckMs = System.currentTimeMillis()
             var lastAutoReconnectMs = 0L
             while (isActive) {
@@ -723,20 +740,27 @@ class RiftVpnService : VpnService() {
                     break
                 }
                 val now = System.currentTimeMillis()
-                val checkIntervalMs = if (visible) 45_000L else 90_000L
+                val checkIntervalMs = if (visible) 60_000L else 120_000L
                 if (!underlyingNetworkLost && activeUnderlyingNetwork != null && now - lastHealthCheckMs >= checkIntervalMs) {
                     lastHealthCheckMs = now
-                    val delayMs = measureActiveUnifiedDelayInternal()
-                    if (delayMs > 0) {
+                    val curDown = totalDownBytes
+                    if (curDown > lastHealthDownBytes) {
+                        // Traffic is actively flowing through the tunnel; no probe or reconnect needed.
+                        lastHealthDownBytes = curDown
                         consecutiveHealthFails = 0
                     } else {
-                        consecutiveHealthFails++
-                        if (consecutiveHealthFails >= 2 && now - lastAutoReconnectMs >= 60_000L) {
+                        val delayMs = clashApi.measureProxyDelay("proxy")
+                        if (delayMs > 0) {
                             consecutiveHealthFails = 0
-                            lastAutoReconnectMs = now
-                            if (_runtime.value.connected) {
-                                launchStartVpn(isReconnect = true)
-                                break
+                        } else {
+                            consecutiveHealthFails++
+                            if (consecutiveHealthFails >= 3 && now - lastAutoReconnectMs >= 120_000L) {
+                                consecutiveHealthFails = 0
+                                lastAutoReconnectMs = now
+                                if (_runtime.value.connected) {
+                                    launchStartVpn(isReconnect = true)
+                                    break
+                                }
                             }
                         }
                     }

@@ -351,7 +351,7 @@ internal fun LogsScreen(
                                 Icon(Icons.Outlined.Close, "Сбросить выбор", tint = p.secondary, modifier = Modifier.size(18.dp))
                             }
                         } else {
-                            val isActiveRec = runtime.recordingDomains && !paused
+                            val isActiveRec = runtime.recordingDomains
                             Surface(
                                 onClick = {
                                     if (!runtime.connected) {
@@ -362,18 +362,15 @@ internal fun LogsScreen(
                                         RiftVpnService.setDomainRecording(context, true)
                                         onNotify("Запись доменов включена")
                                     } else {
-                                        if (!paused) {
-                                            frozen = runtime.recordedDomains
-                                            paused = true
-                                        } else {
-                                            paused = false
-                                            frozen = emptyList()
-                                        }
+                                        paused = false
+                                        frozen = emptyList()
+                                        RiftVpnService.setDomainRecording(context, false)
+                                        onNotify("Запись доменов остановлена")
                                     }
                                 },
                                 modifier = Modifier.height(36.dp),
                                 shape = CircleShape,
-                                color = if (paused) p.warn.copy(alpha = 0.16f) else Color.Transparent
+                                color = if (isActiveRec) p.warn.copy(alpha = 0.16f) else Color.Transparent
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 14.dp),
@@ -383,18 +380,14 @@ internal fun LogsScreen(
                                     Icon(
                                         imageVector = if (isActiveRec) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                                         contentDescription = null,
-                                        tint = if (paused) p.warn else p.ink,
+                                        tint = if (isActiveRec) p.warn else p.ink,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = when {
-                                            !runtime.recordingDomains -> "Старт"
-                                            paused -> "Продолжить"
-                                            else -> "Пауза"
-                                        },
+                                        text = if (isActiveRec) "Стоп" else "Старт",
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = if (paused) p.warn else p.ink
+                                        color = if (isActiveRec) p.warn else p.ink
                                     )
                                 }
                             }
